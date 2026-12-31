@@ -1,4 +1,4 @@
-import { BookOpen, CheckCircle2, Clock, FilePlus2, RefreshCw, Search, Sparkles } from 'lucide-react';
+import { BookOpen, CheckCircle2, Clock, FilePlus2, RefreshCw, Search, Sparkles, Trash2 } from 'lucide-react';
 import type { ResearchRunSummary, WikiPageSummary } from '../api/client';
 
 interface SidebarProps {
@@ -11,6 +11,7 @@ interface SidebarProps {
   selectedRunId: string | null;
   onSelectWiki: (slug: string) => void;
   onSelectRun: (runId: string) => void;
+  onDeleteRun: (runId: string, topic: string) => void;
   onNewResearch: () => void;
   onNewWikiPage: () => void;
   onSyncVault: () => void;
@@ -27,6 +28,7 @@ export function Sidebar({
   selectedRunId,
   onSelectWiki,
   onSelectRun,
+  onDeleteRun,
   onNewResearch,
   onNewWikiPage,
   onSyncVault,
@@ -133,43 +135,57 @@ export function Sidebar({
             runs.map((r) => {
               const active = activeTab === 'research' && selectedRunId === r.id;
               return (
-                <button
+                <div
                   key={r.id}
-                  onClick={() => onSelectRun(r.id)}
-                  className={`w-full text-left px-2.5 py-2 rounded-md transition cursor-pointer ${
-                    active
-                      ? 'bg-stone-900 text-white'
-                      : 'hover:bg-stone-100 text-stone-700'
+                  className={`group flex items-start gap-1 px-2.5 py-2 rounded-md transition ${
+                    active ? 'bg-stone-900 text-white' : 'hover:bg-stone-100 text-stone-700'
                   }`}
                 >
-                  <div className="text-xs font-medium line-clamp-1">{r.topic}</div>
-                  <div className="flex items-center gap-1.5 mt-1 text-[10px]">
-                    <span
-                      className={`px-1.5 py-0.5 rounded ${
-                        active ? 'bg-stone-700 text-stone-200' : 'bg-stone-100 text-stone-600'
-                      }`}
-                    >
-                      {r.mode === 'deep' ? '深度' : '快速'}
-                    </span>
-                    {r.audit_rate !== null && (
+                  <button
+                    onClick={() => onSelectRun(r.id)}
+                    className="flex-1 min-w-0 text-left cursor-pointer"
+                  >
+                    <div className="text-xs font-medium line-clamp-1">{r.topic}</div>
+                    <div className="flex items-center gap-1.5 mt-1 text-[10px]">
                       <span
-                        className={`px-1.5 py-0.5 rounded font-medium ${
-                          r.audit_rate >= 80
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-amber-100 text-amber-800'
+                        className={`px-1.5 py-0.5 rounded ${
+                          active ? 'bg-stone-700 text-stone-200' : 'bg-stone-100 text-stone-600'
                         }`}
                       >
-                        核验 {r.audit_rate}%
+                        {r.mode === 'deep' ? '深度' : '快速'}
                       </span>
-                    )}
-                    {r.compiled_to_wiki && (
-                      <span className="inline-flex items-center gap-0.5 text-emerald-600 font-medium">
-                        <CheckCircle2 className="w-3 h-3" />
-                        已入库
-                      </span>
-                    )}
-                  </div>
-                </button>
+                      {r.audit_rate !== null && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded font-medium ${
+                            r.audit_rate >= 80
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          核验 {r.audit_rate}%
+                        </span>
+                      )}
+                      {r.compiled_to_wiki && (
+                        <span className="inline-flex items-center gap-0.5 text-emerald-600 font-medium">
+                          <CheckCircle2 className="w-3 h-3" />
+                          已入库
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    title="删除此研究记录"
+                    onClick={() => onDeleteRun(r.id, r.topic)}
+                    className={`p-1 rounded opacity-0 group-hover:opacity-100 transition cursor-pointer shrink-0 ${
+                      active
+                        ? 'text-stone-400 hover:text-rose-300 hover:bg-stone-800'
+                        : 'text-stone-400 hover:text-rose-600 hover:bg-rose-50'
+                    }`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               );
             })
           )}

@@ -304,11 +304,6 @@ async def stream_research(req: ResearchCreateRequest, request: Request):
                         },
                     )
 
-                elif etype == "text_chunk":
-                    chunk = str(data.get("text") or "")
-                    if chunk:
-                        yield _sse_pack("text_chunk", {"text": chunk})
-
                 elif etype == "workflow_finished":
                     dify_run_id = dify_run_id or str(evt.get("workflow_run_id") or data.get("id") or "")
                     final_outputs = data.get("outputs") if isinstance(data.get("outputs"), dict) else {}

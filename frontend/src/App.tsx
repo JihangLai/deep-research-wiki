@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BookOpen, Database, GitBranch, Sparkles, Stethoscope } from 'lucide-react';
+import { BookOpen, Database, GitBranch, Sparkles } from 'lucide-react';
 import {
   api,
   streamResearchSSE,
@@ -255,6 +255,22 @@ export default function App() {
     showToast(`已删除 Wiki 页面：${slug}`);
   };
 
+  const handleDeleteRun = async (runId: string, topicTitle: string) => {
+    if (!window.confirm(`确认删除历史研究任务「${topicTitle}」吗？`)) return;
+    try {
+      await api.deleteRun(runId);
+      if (selectedRunId === runId) {
+        setSelectedRunId(null);
+        setActiveRun(null);
+        setCompilePreview(null);
+      }
+      await refreshAll();
+      showToast('已删除该历史研究记录');
+    } catch (e) {
+      showToast(`删除失败：${(e as Error).message}`);
+    }
+  };
+
   const handleSyncVault = async () => {
     setSyncing(true);
     try {
@@ -347,15 +363,6 @@ export default function App() {
           >
             Wiki LLM {health?.llm.configured ? health.llm.model : '规则模式'}
           </span>
-
-          <button
-            onClick={handleRunLint}
-            disabled={runningLint}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-stone-900 text-white hover:bg-stone-800 cursor-pointer disabled:opacity-50"
-          >
-            <Stethoscope className="w-3.5 h-3.5" />
-            Lint 体检
-          </button>
         </div>
       </header>
 
@@ -380,6 +387,7 @@ export default function App() {
           selectedRunId={selectedRunId}
           onSelectWiki={handleSelectWiki}
           onSelectRun={handleSelectRun}
+          onDeleteRun={handleDeleteRun}
           onNewResearch={() => {
             setActiveTab('research');
             setSelectedRunId(null);
@@ -408,8 +416,6 @@ export default function App() {
               liveMatchedTitles={liveMatchedTitles}
               onStartResearch={handleStartResearch}
               onAbortResearch={handleAbortResearch}
-              onPreviewCompile={handlePreviewCompile}
-              compilingPreview={compilingPreview}
               onOpenWiki={handleSelectWiki}
             />
           )}

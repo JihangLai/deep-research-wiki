@@ -41,8 +41,6 @@ interface ResearchPanelProps {
     attachments: UploadedAttachment[];
   }) => void;
   onAbortResearch: () => void;
-  onPreviewCompile: (runId: string) => void;
-  compilingPreview: boolean;
   onOpenWiki: (slug: string) => void;
 }
 
@@ -64,8 +62,6 @@ export function ResearchPanel({
   liveMatchedTitles,
   onStartResearch,
   onAbortResearch,
-  onPreviewCompile,
-  compilingPreview,
   onOpenWiki,
 }: ResearchPanelProps) {
   const [mode, setMode] = useState<'fast' | 'deep'>('fast');
@@ -457,19 +453,11 @@ export function ResearchPanel({
             <div className="flex items-center gap-2">
               <a
                 href={`/api/research/runs/${encodeURIComponent(activeRun.id)}/export`}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-stone-200 bg-white text-xs text-stone-700 hover:bg-stone-100"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-stone-300 bg-white text-xs text-stone-700 hover:bg-stone-100"
               >
                 <Download className="w-3.5 h-3.5" />
                 导出 .md
               </a>
-              <button
-                onClick={() => onPreviewCompile(activeRun.id)}
-                disabled={compilingPreview}
-                className="inline-flex items-center gap-1 px-3 py-1 rounded-md bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
-              >
-                {compilingPreview ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <BookMarked className="w-3.5 h-3.5" />}
-                {activeRun.compiled_to_wiki ? '重新生成 Wiki Diff' : '一键编译入库（生成 Diff）'}
-              </button>
             </div>
           </div>
 
