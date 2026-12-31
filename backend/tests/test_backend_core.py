@@ -125,3 +125,37 @@ def test_fastapi_routes_integration(isolated_env: Path):
         lookup = client.post("/api/wiki/context/lookup", params={"topic": "pgvector 混合检索"})
         assert lookup.status_code == 200
         assert len(lookup.json()["matched_slugs"]) >= 1
+
+        # 测试本地文件上传解析（Markdown + 合成 DOCX + 拦截非法后缀）
+        import io
+        import zipfile
+
+        docx_buf = io.BytesIO()
+        with zipfile.ZipFile(docx_buf, "w") as zf:
+            zf.writestr(
+                "word/document.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                '<w:body><w:p><w:r><w:t>本地架构评审会议纪要：建议优先对比 MySQL 与 pgvector。</w:t></w:r></w:p></w:body>'
+                "</w:document>",
+            )
+
+        up_resp = client.post(
+            "/api/research/attachments/parse",
+            files=[
+                ("files", ("notes.md", "# 调研笔记\n关键指标 QPS 12000".encode("utf-8"), "text/markdown")),
+                ("files", ("review.docx", docx_buf.getvalue(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")),
+            ],
+        )
+        assert up_resp.status_code == 200
+        items = up_resp.json()
+        assert len(items) == 2
+        assert "QPS 12000" in items[0]["excerpt"]
+        assert "架构评审会议纪要" in items[1]["excerpt"]
+        assert (isolated_env / items[0]["saved_path"]).exists()
+
+        bad_resp = client.post(
+            "/api/research/attachments/parse",
+            files=[("files", ("malware.exe", b"MZ...", "application/octet-stream"))],
+        )
+        assert bad_resp.status_code == 400

@@ -5,15 +5,26 @@ import time
 import uuid
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from ..database import SessionLocal, get_db
 from ..models import ResearchEvent, ResearchRun, utcnow_naive
-from ..schemas import ResearchCreateRequest, ResearchEventOut, ResearchRunDetail, ResearchRunSummary
+from ..schemas import (
+    ResearchCreateRequest,
+    ResearchEventOut,
+    ResearchRunDetail,
+    ResearchRunSummary,
+    UploadedAttachment,
+)
 from ..services.dify_client import DifyWorkflowClient, parse_audit_summary
+from ..services.file_parser import (
+    MAX_FILES_PER_REQUEST,
+    merge_wiki_and_attachments_context,
+    parse_and_archive_upload,
+)
 from ..services.vault_service import VaultService
 
 router = APIRouter(prefix="/api/research", tags=["research"])
@@ -117,9 +128,29 @@ def export_run_markdown(run_id: str, db: Session = Depends(get_db)):
     )
 
 
+@router.post("/attachments/parse", response_model=list[UploadedAttachment])
+async def parse_attachments(files: list[UploadFile] = File(...)):
+    """解析用户上传的本地参考文档（PDF/DOCX/MD/TXT/CSV/代码等）并归档至 vault/raw/uploads/。"""
+    if not files:
+        raise HTTPException(status_code=400, detail="请至少选择一个文件")
+    if len(files) > MAX_FILES_PER_REQUEST:
+        raise HTTPException(status_code=400, detail=f"单次最多上传 {MAX_FILES_PER_REQUEST} 个文件")
+
+    vault = VaultService()
+    parsed_items: list[UploadedAttachment] = []
+    for f in files:
+        raw = await f.read()
+        try:
+            item = parse_and_archive_upload(vault, f.filename or "untitled.txt", raw)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        parsed_items.append(UploadedAttachment(**item))
+    return parsed_items
+
+
 @router.post("/stream")
 async def stream_research(req: ResearchCreateRequest):
-    """研究前自动召回本地 Wiki 上下文 -> SSE 流式代理 Dify 工作流 -> 落库 MySQL 与归档 /raw。"""
+    """研究前自动召回本地 Wiki 上下文并融合导入的本地文件 -> SSE 流式代理 Dify 工作流 -> 落库 MySQL 与归档 /raw。"""
     vault = VaultService()
     dify = DifyWorkflowClient()
 
@@ -134,9 +165,11 @@ async def stream_research(req: ResearchCreateRequest):
                 if req.use_wiki_context
                 else {"matched_slugs": [], "matched_titles": [], "wiki_context": ""}
             )
-            wiki_context = matched["wiki_context"]
+            att_dicts = [a.model_dump() for a in req.attachments]
+            wiki_context = merge_wiki_and_attachments_context(matched["wiki_context"], att_dicts)
             matched_slugs = matched["matched_slugs"]
             matched_titles = matched["matched_titles"]
+            attachment_names = [a.filename for a in req.attachments]
 
             run = ResearchRun(
                 id=run_id,
@@ -160,6 +193,7 @@ async def stream_research(req: ResearchCreateRequest):
                     "include_arxiv": run.include_arxiv,
                     "matched_slugs": matched_slugs,
                     "matched_titles": matched_titles,
+                    "attachment_names": attachment_names,
                     "wiki_context_chars": len(wiki_context),
                 },
             )

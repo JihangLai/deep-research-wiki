@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -9,10 +9,19 @@ import {
   FileText,
   Layers,
   Loader2,
+  Paperclip,
   Play,
   Square,
+  Upload,
+  X,
 } from 'lucide-react';
-import { api, type ResearchEventItem, type ResearchRunDetail, type WikiContextLookup } from '../api/client';
+import {
+  api,
+  type ResearchEventItem,
+  type ResearchRunDetail,
+  type UploadedAttachment,
+  type WikiContextLookup,
+} from '../api/client';
 import { MarkdownRenderer } from './MarkdownRenderer';
 
 interface ResearchPanelProps {
@@ -29,11 +38,20 @@ interface ResearchPanelProps {
     include_arxiv: boolean;
     extra_requirements: string;
     use_wiki_context: boolean;
+    attachments: UploadedAttachment[];
   }) => void;
   onAbortResearch: () => void;
   onPreviewCompile: (runId: string) => void;
   compilingPreview: boolean;
   onOpenWiki: (slug: string) => void;
+}
+
+const ACCEPTED_FILE_TYPES = '.pdf,.docx,.md,.markdown,.txt,.csv,.tsv,.json,.yaml,.yml,.py,.ts,.tsx,.js,.jsx,.java,.go,.rs,.sql,.html,.xml';
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 export function ResearchPanel({
@@ -56,6 +74,12 @@ export function ResearchPanel({
   const [extraReq, setExtraReq] = useState('');
   const [previewLookup, setPreviewLookup] = useState<WikiContextLookup | null>(null);
   const [viewMode, setViewMode] = useState<'report' | 'plan' | 'raw'>('report');
+  const [attachments, setAttachments] = useState<UploadedAttachment[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [dragActive, setDragActive] = useState(false);
+  const [expandedAttId, setExpandedAttId] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const t = topic.trim();
@@ -74,6 +98,33 @@ export function ResearchPanel({
 
   const eventsToShow = streaming ? liveEvents : activeRun?.events || [];
 
+  const handleFilesSelected = async (fileList: FileList | File[]) => {
+    const incoming = Array.from(fileList);
+    if (incoming.length === 0) return;
+    const remain = 5 - attachments.length;
+    if (remain <= 0) {
+      setUploadError('单次研究最多附加 5 个本地文件，请先移除不需要的文件');
+      return;
+    }
+    const batch = incoming.slice(0, remain);
+    setUploading(true);
+    setUploadError(null);
+    try {
+      const parsed = await api.uploadAttachments(batch);
+      setAttachments((prev) => [...prev, ...parsed]);
+    } catch (e) {
+      setUploadError((e as Error).message);
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleRemoveAttachment = (id: string) => {
+    setAttachments((prev) => prev.filter((a) => a.id !== id));
+    if (expandedAttId === id) setExpandedAttId(null);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (topic.trim().length < 2 || streaming) return;
@@ -83,18 +134,19 @@ export function ResearchPanel({
       include_arxiv: includeArxiv,
       extra_requirements: extraReq.trim(),
       use_wiki_context: useWikiContext,
+      attachments,
     });
   };
 
   return (
     <div className="max-w-4xl mx-auto p-6 space-y-5">
       {/* 研究发起表单 */}
-      <form onSubmit={handleSubmit} className="bg-white border border-stone-200 rounded-xl p-5 shadow-xs space-y-4">
+      <form onSubmit={handleSubmit} className="bg-white border border-stone-300 rounded-xl p-5 shadow-xs space-y-4">
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-base font-bold text-stone-900">深度研究台（Dify 41 节点工作流 + LLM Wiki 增量注入）</h2>
-            <p className="text-xs text-stone-500 mt-0.5">
-              自动读取本地 Wiki 已有知识作为 `wiki_context` 注入规划与主笔节点，实时推送节点执行进度与离线引用审计。
+            <p className="text-xs text-stone-600 mt-0.5">
+              自动读取本地 Wiki 已有知识，并支持导入本地 PDF/Word/Markdown/代码资料作为研究上下文注入规划与主笔节点。
             </p>
           </div>
         </div>
@@ -105,8 +157,111 @@ export function ResearchPanel({
             onChange={(e) => onTopicChange(e.target.value)}
             rows={2}
             placeholder="输入研究主题，例如：对比 Qdrant 和 pgvector 在 2026 年的混合检索最新进展"
-            className="w-full px-3.5 py-2.5 text-sm border border-stone-200 rounded-lg bg-[#FAF9F5] focus:bg-white focus:outline-none focus:border-blue-600 resize-none"
+            className="w-full px-3.5 py-2.5 text-sm text-stone-900 placeholder:text-stone-500 border border-stone-300 rounded-lg bg-[#FAF9F5] focus:bg-white focus:outline-none focus:border-blue-600 resize-none"
           />
+        </div>
+
+        {/* 本地参考文件导入区（支持拖拽与多选） */}
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragActive(true);
+          }}
+          onDragLeave={() => setDragActive(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragActive(false);
+            if (e.dataTransfer.files?.length) {
+              handleFilesSelected(e.dataTransfer.files);
+            }
+          }}
+          className={`rounded-lg border border-dashed px-3.5 py-2.5 transition ${
+            dragActive
+              ? 'border-blue-600 bg-blue-50/70'
+              : 'border-stone-300 bg-stone-50/80 hover:border-stone-400'
+          }`}
+        >
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept={ACCEPTED_FILE_TYPES}
+            onChange={(e) => e.target.files && handleFilesSelected(e.target.files)}
+            className="hidden"
+          />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs text-stone-700">
+              <Paperclip className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+              <span>
+                <strong>导入本地参考文件</strong>（可选，最多 5 个，单文件 ≤ 10MB）：支持 PDF、DOCX、MD、TXT、CSV、JSON 及代码，自动归档至 <code>/raw/uploads</code>
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={uploading || attachments.length >= 5}
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-white border border-stone-300 text-xs font-medium text-stone-800 hover:bg-stone-100 disabled:opacity-50 cursor-pointer shrink-0"
+            >
+              {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-700" /> : <Upload className="w-3.5 h-3.5 text-blue-700" />}
+              {uploading ? '解析归档中...' : '选择本地文件 / 拖拽至此'}
+            </button>
+          </div>
+
+          {uploadError && (
+            <div className="mt-2 text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded px-2.5 py-1.5">
+              {uploadError}
+            </div>
+          )}
+
+          {attachments.length > 0 && (
+            <div className="mt-2.5 space-y-1.5">
+              {attachments.map((att) => {
+                const expanded = expandedAttId === att.id;
+                return (
+                  <div key={att.id} className="bg-white border border-stone-300 rounded-md px-2.5 py-1.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setExpandedAttId(expanded ? null : att.id)}
+                        className="flex items-center gap-2 min-w-0 text-left cursor-pointer hover:text-blue-800"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+                        <span className="font-medium text-stone-900 truncate">{att.filename}</span>
+                        <span className="text-[11px] text-stone-600 shrink-0">
+                          {formatBytes(att.size_bytes)} · 已提取 {att.char_count} 字
+                        </span>
+                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {!topic.trim() && (
+                          <button
+                            type="button"
+                            onClick={() => onTopicChange(`基于《${att.filename.replace(/\.[^.]+$/, '')}》进行深度分析与最新技术进展对比`)}
+                            className="px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200 text-[11px] hover:bg-blue-100 cursor-pointer"
+                          >
+                            按此文件生成主题
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveAttachment(att.id)}
+                          title="移除此文件"
+                          className="p-0.5 rounded text-stone-500 hover:text-rose-700 hover:bg-rose-50 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    {expanded && (
+                      <div className="mt-1.5 pt-1.5 border-t border-stone-200 text-[11px] text-stone-600 leading-relaxed whitespace-pre-wrap max-h-28 overflow-y-auto font-mono bg-stone-50 p-2 rounded">
+                        {att.excerpt.slice(0, 600)}
+                        {att.excerpt.length > 600 ? '\n...(已截断预览)' : ''}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* 研究前命中的 Wiki 上下文预览条 */}
@@ -131,12 +286,12 @@ export function ResearchPanel({
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           <div className="flex flex-wrap items-center gap-3 text-xs">
-            <div className="inline-flex rounded-md border border-stone-200 p-0.5 bg-stone-50">
+            <div className="inline-flex rounded-md border border-stone-300 p-0.5 bg-stone-100">
               <button
                 type="button"
                 onClick={() => setMode('fast')}
                 className={`px-2.5 py-1 rounded cursor-pointer font-medium ${
-                  mode === 'fast' ? 'bg-white text-stone-900 shadow-2xs' : 'text-stone-500'
+                  mode === 'fast' ? 'bg-white text-stone-900 shadow-2xs' : 'text-stone-600'
                 }`}
               >
                 快速模式（1轮）
@@ -145,14 +300,14 @@ export function ResearchPanel({
                 type="button"
                 onClick={() => setMode('deep')}
                 className={`px-2.5 py-1 rounded cursor-pointer font-medium ${
-                  mode === 'deep' ? 'bg-white text-stone-900 shadow-2xs' : 'text-stone-500'
+                  mode === 'deep' ? 'bg-white text-stone-900 shadow-2xs' : 'text-stone-600'
                 }`}
               >
                 深度模式（2轮缺口补查）
               </button>
             </div>
 
-            <label className="inline-flex items-center gap-1.5 text-stone-600 cursor-pointer select-none">
+            <label className="inline-flex items-center gap-1.5 text-stone-700 cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={includeArxiv}
@@ -162,7 +317,7 @@ export function ResearchPanel({
               补查 ArXiv 学术论文
             </label>
 
-            <label className="inline-flex items-center gap-1.5 text-stone-600 cursor-pointer select-none">
+            <label className="inline-flex items-center gap-1.5 text-stone-700 cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={useWikiContext}
@@ -186,8 +341,8 @@ export function ResearchPanel({
             ) : (
               <button
                 type="submit"
-                disabled={topic.trim().length < 2}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1E40AF] text-white text-xs font-medium hover:bg-[#1E3A8A] disabled:opacity-45 cursor-pointer"
+                disabled={topic.trim().length < 2 || uploading}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1E40AF] text-white text-xs font-medium hover:bg-[#1E3A8A] disabled:bg-stone-300 disabled:text-stone-600 cursor-pointer"
               >
                 <Play className="w-3.5 h-3.5" />
                 启动深度研究
@@ -199,8 +354,8 @@ export function ResearchPanel({
         <input
           value={extraReq}
           onChange={(e) => setExtraReq(e.target.value)}
-          placeholder="可选补充要求：如重点关注吞吐量基准、生产踩坑或与旧 Wiki 结论的差异"
-          className="w-full px-3 py-1.5 text-xs border border-stone-200 rounded-md focus:outline-none focus:border-blue-500"
+          placeholder="可选补充要求：如重点关注吞吐量基准、生产踩坑或与旧 Wiki / 导入文件的差异"
+          className="w-full px-3 py-1.5 text-xs text-stone-900 placeholder:text-stone-500 border border-stone-300 rounded-md focus:outline-none focus:border-blue-500"
         />
       </form>
 

@@ -78,7 +78,7 @@ export function Sidebar({
               value={wikiQuery}
               onChange={(e) => onWikiQueryChange(e.target.value)}
               placeholder="搜索 Wiki 标题或摘要..."
-              className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded-md bg-stone-50 border border-stone-200 focus:outline-none focus:border-blue-500 focus:bg-white"
+              className="w-full pl-8 pr-2.5 py-1.5 text-xs text-stone-800 placeholder:text-stone-500 rounded-md bg-stone-50 border border-stone-300 focus:outline-none focus:border-blue-500 focus:bg-white"
             />
           </div>
         </div>
@@ -100,13 +100,13 @@ export function Sidebar({
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium truncate">{p.title}</span>
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-stone-100 text-stone-500 shrink-0">
+                    <span className="text-xs font-medium text-stone-900 truncate">{p.title}</span>
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-stone-100 text-stone-600 shrink-0">
                       {p.category}
                     </span>
                   </div>
                   {p.summary && (
-                    <p className="text-[11px] text-stone-500 line-clamp-1 mt-0.5">{p.summary}</p>
+                    <p className="text-[11px] text-stone-600 line-clamp-1 mt-0.5">{p.summary}</p>
                   )}
                 </button>
               );

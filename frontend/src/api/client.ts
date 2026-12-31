@@ -6,6 +6,17 @@ export interface HealthStatus {
   vault_dir: string;
 }
 
+export interface UploadedAttachment {
+  id: string;
+  filename: string;
+  ext: string;
+  size_bytes: number;
+  char_count: number;
+  saved_path: string;
+  excerpt: string;
+  preview: string;
+}
+
 export interface ResearchEventItem {
   id: number;
   event_type: string;
@@ -143,6 +154,22 @@ export const api = {
   listRuns: () => reqJson<ResearchRunSummary[]>('/api/research/runs'),
   getRun: (id: string) => reqJson<ResearchRunDetail>(`/api/research/runs/${encodeURIComponent(id)}`),
   deleteRun: (id: string) => reqJson<{ deleted: boolean }>(`/api/research/runs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  uploadAttachments: async (files: File[]): Promise<UploadedAttachment[]> => {
+    const form = new FormData();
+    files.forEach((f) => form.append('files', f));
+    const res = await fetch('/api/research/attachments/parse', { method: 'POST', body: form });
+    if (!res.ok) {
+      const text = await res.text();
+      let msg = text;
+      try {
+        msg = JSON.parse(text).detail || text;
+      } catch {
+        // keep text
+      }
+      throw new Error(msg || `上传解析失败 (HTTP ${res.status})`);
+    }
+    return res.json() as Promise<UploadedAttachment[]>;
+  },
 
   listWikiPages: (q = '') =>
     reqJson<WikiPageSummary[]>(`/api/wiki/pages${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''}`),
@@ -187,6 +214,7 @@ export async function streamResearchSSE(
     include_arxiv: boolean;
     extra_requirements: string;
     use_wiki_context: boolean;
+    attachments?: UploadedAttachment[];
   },
   onEvent: (eventName: string, data: Record<string, unknown>) => void,
   signal?: AbortSignal

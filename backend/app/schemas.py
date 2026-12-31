@@ -3,12 +3,24 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 
+class UploadedAttachment(BaseModel):
+    id: str
+    filename: str
+    ext: str
+    size_bytes: int
+    char_count: int
+    saved_path: str
+    excerpt: str
+    preview: str
+
+
 class ResearchCreateRequest(BaseModel):
     topic: str = Field(..., min_length=2, max_length=500)
     mode: Literal["fast", "deep"] = "fast"
     include_arxiv: bool = False
     extra_requirements: str = Field(default="", max_length=1000)
     use_wiki_context: bool = True
+    attachments: list[UploadedAttachment] = Field(default_factory=list, max_length=5)
 
 
 class ResearchEventOut(BaseModel):

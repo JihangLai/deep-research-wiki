@@ -10,6 +10,7 @@ import {
   type ResearchEventItem,
   type ResearchRunDetail,
   type ResearchRunSummary,
+  type UploadedAttachment,
   type WikiPageDetail,
   type WikiPageSummary,
 } from './api/client';
@@ -111,6 +112,7 @@ export default function App() {
     include_arxiv: boolean;
     extra_requirements: string;
     use_wiki_context: boolean;
+    attachments: UploadedAttachment[];
   }) => {
     setStreaming(true);
     setStreamError(null);
@@ -131,7 +133,9 @@ export default function App() {
           if (evName === 'run_created') {
             createdRunId = String(data.run_id || '');
             setSelectedRunId(createdRunId);
-            setLiveMatchedTitles((data.matched_titles as string[]) || []);
+            const wikiNames = (data.matched_titles as string[]) || [];
+            const fileNames = ((data.attachment_names as string[]) || []).map((n) => `文件:${n}`);
+            setLiveMatchedTitles([...wikiNames, ...fileNames]);
           } else if (evName === 'node_event') {
             setLiveEvents((prev) => [...prev, data as unknown as ResearchEventItem]);
           } else if (evName === 'run_error') {

@@ -1,4 +1,4 @@
-# 一键并行启动 DeepResearch Wiki 前后端（Windows PowerShell）
+﻿# 一键并行启动 DeepResearch Wiki 前后端（Windows PowerShell）
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 
