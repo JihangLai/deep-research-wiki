@@ -61,6 +61,7 @@ class WikiCompilerService:
         related = self.vault.lookup_wiki_context(db, run.topic, top_k=2, max_chars=3000)
 
         engine_mode = "llm"
+        fallback_reason: str | None = None
         plan_pages: list[dict[str, Any]] = []
         log_entry = ""
 
@@ -79,11 +80,15 @@ class WikiCompilerService:
                 if isinstance(raw_pages, list) and raw_pages:
                     plan_pages = [p for p in raw_pages if isinstance(p, dict)][:3]
                     log_entry = str(parsed.get("log_entry") or "").strip()
-            except Exception:
-                # 模型调用失败时安全回退到确定性提取，避免阻塞用户审阅
+                else:
+                    engine_mode = "heuristic"
+                    fallback_reason = "LLM 返回内容未包含有效 pages 结构，已降级为确定性规则编译"
+            except Exception as exc:
                 engine_mode = "heuristic"
+                fallback_reason = f"LLM 语义编译调用失败（{type(exc).__name__}: {str(exc)[:160]}），已降级为确定性规则编译"
         else:
             engine_mode = "heuristic"
+            fallback_reason = "未配置 LLM_API_KEY，当前使用确定性规则编译模式"
 
         if not plan_pages:
             engine_mode = "heuristic"
@@ -136,6 +141,7 @@ class WikiCompilerService:
             raw_archive_path=raw_path,
             log_entry=log_entry,
             engine_mode=engine_mode,
+            fallback_reason=fallback_reason,
             pages=diffs,
         )
 
@@ -170,32 +176,33 @@ class WikiCompilerService:
         return [page], f"（规则模式）归档并编译研报「{run.topic[:32]}」至 Wiki"
 
     def apply_compile(self, db: Session, req: CompileApplyRequest) -> CompileApplyResponse:
-        written_slugs: list[str] = []
-        for page in req.pages:
-            meta, body = parse_frontmatter(page.new_content)
-            self.vault.write_wiki_page(
-                slug=page.slug,
-                title=str(meta.get("title") or page.title),
-                category=str(meta.get("category") or page.category),
-                tags=page.tags or (meta.get("tags") if isinstance(meta.get("tags"), list) else []),
-                summary=str(meta.get("summary") or page.summary),
-                content=body,
+        with self.vault.write_lock():
+            written_slugs: list[str] = []
+            for page in req.pages:
+                meta, body = parse_frontmatter(page.new_content)
+                self.vault.write_wiki_page(
+                    slug=page.slug,
+                    title=str(meta.get("title") or page.title),
+                    category=str(meta.get("category") or page.category),
+                    tags=page.tags or (meta.get("tags") if isinstance(meta.get("tags"), list) else []),
+                    summary=str(meta.get("summary") or page.summary),
+                    content=body,
+                )
+                written_slugs.append(slugify(page.slug))
+
+            self.vault.rebuild_index()
+            self.vault.append_log(f"[Compile] {req.log_entry}（涉及页面：{', '.join(written_slugs)}）")
+            commit_hash = self.vault.git_commit(f"docs(wiki): {req.log_entry[:72]}")
+            self.vault.sync_vault_to_db(db)
+
+            run = db.get(ResearchRun, req.run_id)
+            if run is not None:
+                run.compiled_to_wiki = True
+                db.commit()
+
+            return CompileApplyResponse(
+                run_id=req.run_id,
+                written_slugs=written_slugs,
+                git_commit=commit_hash,
+                index_updated=True,
             )
-            written_slugs.append(slugify(page.slug))
-
-        self.vault.rebuild_index()
-        self.vault.append_log(f"[Compile] {req.log_entry}（涉及页面：{', '.join(written_slugs)}）")
-        commit_hash = self.vault.git_commit(f"docs(wiki): {req.log_entry[:72]}")
-        self.vault.sync_vault_to_db(db)
-
-        run = db.get(ResearchRun, req.run_id)
-        if run is not None:
-            run.compiled_to_wiki = True
-            db.commit()
-
-        return CompileApplyResponse(
-            run_id=req.run_id,
-            written_slugs=written_slugs,
-            git_commit=commit_hash,
-            index_updated=True,
-        )

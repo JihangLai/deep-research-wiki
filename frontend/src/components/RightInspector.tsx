@@ -193,6 +193,12 @@ export function RightInspector({
                   </span>
                 </div>
                 <p className="text-xs text-stone-600">{compilePreview.log_entry}</p>
+                {compilePreview.fallback_reason && (
+                  <div className="p-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
+                    <strong>降级说明：</strong>
+                    {compilePreview.fallback_reason}
+                  </div>
+                )}
 
                 <div className="space-y-3">
                   {compilePreview.pages.map((p) => (
@@ -273,6 +279,12 @@ export function RightInspector({
                     </span>
                   </div>
                   <p className="text-xs text-stone-600 leading-relaxed">{lintReport.summary}</p>
+                  {lintReport.fallback_reason && (
+                    <div className="p-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
+                      <strong>降级说明：</strong>
+                      {lintReport.fallback_reason}
+                    </div>
+                  )}
                   <div className="grid grid-cols-4 gap-1.5 text-center pt-1">
                     <div className="p-1.5 rounded bg-white border border-stone-200">
                       <div className="text-[10px] text-stone-500">断链</div>

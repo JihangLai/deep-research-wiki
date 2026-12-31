@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
 import time
 import uuid
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -28,6 +30,10 @@ from ..services.file_parser import (
 from ..services.vault_service import VaultService
 
 router = APIRouter(prefix="/api/research", tags=["research"])
+
+# 记录运行中的研究任务与 Dify task_id，支持前端主动停止或断连时及时向 Dify 下发 /stop
+_ACTIVE_TASKS_LOCK = threading.Lock()
+_ACTIVE_TASKS: dict[str, dict[str, object]] = {}
 
 
 def _to_summary(run: ResearchRun) -> ResearchRunSummary:
@@ -148,8 +154,34 @@ async def parse_attachments(files: list[UploadFile] = File(...)):
     return parsed_items
 
 
+@router.post("/runs/{run_id}/stop")
+async def stop_research_run(run_id: str, db: Session = Depends(get_db)):
+    """中止指定研究任务，并向 Dify /workflows/tasks/{task_id}/stop 下发停止请求防止继续烧 Token。"""
+    with _ACTIVE_TASKS_LOCK:
+        state = _ACTIVE_TASKS.get(run_id)
+        task_id = str(state.get("task_id") or "") if state else ""
+        if state is not None:
+            state["cancelled"] = True
+
+    dify_stopped = False
+    detail = "任务已标记中止"
+    if task_id:
+        dify_stopped, detail = await DifyWorkflowClient().stop_workflow(task_id)
+
+    run = db.get(ResearchRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="研究记录不存在")
+    if run.status in ("pending", "running"):
+        run.status = "cancelled"
+        run.error_message = "用户已手动中止研究"
+        run.finished_at = utcnow_naive()
+        db.commit()
+
+    return {"stopped": True, "run_id": run_id, "dify_stopped": dify_stopped, "detail": detail}
+
+
 @router.post("/stream")
-async def stream_research(req: ResearchCreateRequest):
+async def stream_research(req: ResearchCreateRequest, request: Request):
     """研究前自动召回本地 Wiki 上下文并融合导入的本地文件 -> SSE 流式代理 Dify 工作流 -> 落库 MySQL 与归档 /raw。"""
     vault = VaultService()
     dify = DifyWorkflowClient()
@@ -158,6 +190,10 @@ async def stream_research(req: ResearchCreateRequest):
         db = SessionLocal()
         run_id = str(uuid.uuid4())
         started_at = time.monotonic()
+        with _ACTIVE_TASKS_LOCK:
+            _ACTIVE_TASKS[run_id] = {"task_id": "", "cancelled": False}
+        dify_task_id = ""
+        cancelled = False
         try:
             vault.ensure_initialized()
             matched = (
@@ -210,6 +246,20 @@ async def stream_research(req: ResearchCreateRequest):
                 extra_requirements=run.extra_requirements or "",
                 wiki_context=wiki_context,
             ):
+                if evt.get("task_id"):
+                    dify_task_id = str(evt.get("task_id"))
+                    with _ACTIVE_TASKS_LOCK:
+                        if run_id in _ACTIVE_TASKS:
+                            _ACTIVE_TASKS[run_id]["task_id"] = dify_task_id
+
+                with _ACTIVE_TASKS_LOCK:
+                    is_marked_cancelled = bool(_ACTIVE_TASKS.get(run_id, {}).get("cancelled"))
+                if is_marked_cancelled or await request.is_disconnected():
+                    cancelled = True
+                    if dify_task_id:
+                        await dify.stop_workflow(dify_task_id)
+                    break
+
                 etype = str(evt.get("event") or "")
                 data = evt.get("data") if isinstance(evt.get("data"), dict) else {}
 
@@ -217,7 +267,7 @@ async def stream_research(req: ResearchCreateRequest):
                     dify_run_id = str(evt.get("workflow_run_id") or data.get("id") or "")
                     run.dify_run_id = dify_run_id or None
                     db.commit()
-                    yield _sse_pack("workflow_started", {"run_id": run_id, "dify_run_id": dify_run_id})
+                    yield _sse_pack("workflow_started", {"run_id": run_id, "dify_run_id": dify_run_id, "task_id": dify_task_id})
 
                 elif etype in ("node_started", "node_finished", "iteration_started", "iteration_completed"):
                     node_id = str(data.get("node_id") or "")
@@ -272,6 +322,15 @@ async def stream_research(req: ResearchCreateRequest):
 
             latency_ms = int((time.monotonic() - started_at) * 1000)
 
+            if cancelled:
+                run.status = "cancelled"
+                run.error_message = "用户已手动中止研究"
+                run.latency_ms = latency_ms
+                run.finished_at = utcnow_naive()
+                db.commit()
+                yield _sse_pack("run_cancelled", {"run_id": run_id, "dify_task_id": dify_task_id})
+                return
+
             if stream_failed:
                 run.status = "failed"
                 run.error_message = stream_failed
@@ -323,6 +382,21 @@ async def stream_research(req: ResearchCreateRequest):
                     "latency_ms": latency_ms,
                 },
             )
+        except asyncio.CancelledError:
+            latency_ms = int((time.monotonic() - started_at) * 1000)
+            if dify_task_id:
+                await dify.stop_workflow(dify_task_id)
+            try:
+                run_row = db.get(ResearchRun, run_id)
+                if run_row is not None and run_row.status in ("pending", "running"):
+                    run_row.status = "cancelled"
+                    run_row.error_message = "客户端断开，已通知 Dify 中止任务"
+                    run_row.latency_ms = latency_ms
+                    run_row.finished_at = utcnow_naive()
+                    db.commit()
+            except Exception:
+                db.rollback()
+            raise
         except Exception as exc:
             latency_ms = int((time.monotonic() - started_at) * 1000)
             try:
@@ -337,6 +411,8 @@ async def stream_research(req: ResearchCreateRequest):
                 db.rollback()
             yield _sse_pack("run_error", {"run_id": run_id, "error": str(exc)})
         finally:
+            with _ACTIVE_TASKS_LOCK:
+                _ACTIVE_TASKS.pop(run_id, None)
             db.close()
 
     return StreamingResponse(

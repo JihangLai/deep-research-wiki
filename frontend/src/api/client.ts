@@ -100,6 +100,7 @@ export interface CompilePreview {
   raw_archive_path: string;
   log_entry: string;
   engine_mode: 'llm' | 'heuristic';
+  fallback_reason?: string | null;
   pages: CompilePageDiff[];
 }
 
@@ -121,6 +122,7 @@ export interface LintReport {
   broken_link_count: number;
   gap_count: number;
   summary: string | null;
+  fallback_reason?: string | null;
   findings: LintFinding[];
   created_at: string;
 }
@@ -154,6 +156,11 @@ export const api = {
   listRuns: () => reqJson<ResearchRunSummary[]>('/api/research/runs'),
   getRun: (id: string) => reqJson<ResearchRunDetail>(`/api/research/runs/${encodeURIComponent(id)}`),
   deleteRun: (id: string) => reqJson<{ deleted: boolean }>(`/api/research/runs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  stopRun: (id: string) =>
+    reqJson<{ stopped: boolean; run_id: string; dify_stopped: boolean; detail: string }>(
+      `/api/research/runs/${encodeURIComponent(id)}/stop`,
+      { method: 'POST' }
+    ),
   uploadAttachments: async (files: File[]): Promise<UploadedAttachment[]> => {
     const form = new FormData();
     files.forEach((f) => form.append('files', f));

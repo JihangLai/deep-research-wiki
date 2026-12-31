@@ -41,6 +41,7 @@ export default function App() {
   const [liveEvents, setLiveEvents] = useState<ResearchEventItem[]>([]);
   const [liveMatchedTitles, setLiveMatchedTitles] = useState<string[]>([]);
   const abortRef = useRef<AbortController | null>(null);
+  const activeStreamRunIdRef = useRef<string | null>(null);
 
   const [compilePreview, setCompilePreview] = useState<CompilePreview | null>(null);
   const [compilingPreview, setCompilingPreview] = useState(false);
@@ -124,6 +125,7 @@ export default function App() {
 
     const ctrl = new AbortController();
     abortRef.current = ctrl;
+    activeStreamRunIdRef.current = null;
     let createdRunId = '';
 
     try {
@@ -132,6 +134,7 @@ export default function App() {
         (evName, data) => {
           if (evName === 'run_created') {
             createdRunId = String(data.run_id || '');
+            activeStreamRunIdRef.current = createdRunId;
             setSelectedRunId(createdRunId);
             const wikiNames = (data.matched_titles as string[]) || [];
             const fileNames = ((data.attachment_names as string[]) || []).map((n) => `文件:${n}`);
@@ -140,6 +143,8 @@ export default function App() {
             setLiveEvents((prev) => [...prev, data as unknown as ResearchEventItem]);
           } else if (evName === 'run_error') {
             setStreamError(String(data.error || '未知错误'));
+          } else if (evName === 'run_cancelled') {
+            showToast('研究任务已中止（已通知 Dify 停止执行）');
           } else if (evName === 'run_completed') {
             createdRunId = String(data.run_id || createdRunId);
             showToast('深度研究完成，已自动归档至 /raw 并完成引用审计');
@@ -159,7 +164,22 @@ export default function App() {
     } finally {
       setStreaming(false);
       abortRef.current = null;
+      activeStreamRunIdRef.current = null;
     }
+  };
+
+  const handleAbortResearch = async () => {
+    const runId = activeStreamRunIdRef.current || selectedRunId;
+    if (runId) {
+      try {
+        const res = await api.stopRun(runId);
+        showToast(res.dify_stopped ? '已向 Dify 发送中止指令并停止任务' : '已中止当前研究任务');
+      } catch {
+        // 即便请求失败，依然立即中止前端 SSE 连接
+      }
+    }
+    abortRef.current?.abort();
+    await refreshAll();
   };
 
   const handlePreviewCompile = async (runId: string) => {
@@ -387,7 +407,7 @@ export default function App() {
               streamError={streamError}
               liveMatchedTitles={liveMatchedTitles}
               onStartResearch={handleStartResearch}
-              onAbortResearch={() => abortRef.current?.abort()}
+              onAbortResearch={handleAbortResearch}
               onPreviewCompile={handlePreviewCompile}
               compilingPreview={compilingPreview}
               onOpenWiki={handleSelectWiki}

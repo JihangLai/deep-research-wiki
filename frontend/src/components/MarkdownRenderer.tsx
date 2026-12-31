@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
+import DOMPurify from 'dompurify';
 import { marked } from 'marked';
 import mermaid from 'mermaid';
 
@@ -59,16 +60,23 @@ export function MarkdownRenderer({ content, onWikiLinkClick, brokenSlugs }: Mark
   const html = useMemo(() => {
     const processed = preprocessWikiLinks(content || '', brokenSlugs);
     const rendered = marked.parse(processed, { async: false, gfm: true, breaks: false }) as string;
-    // 基础 XSS 清理：剔除 script 标签与内联事件
-    return rendered
-      .replace(/<script[\s\S]*?<\/script>/gi, '')
-      .replace(/\son\w+="[^"]*"/gi, '')
-      .replace(/\son\w+='[^']*'/gi, '');
+    // 使用标准库 DOMPurify 严格清洗，抵御公网爬取内容携带的间接 Prompt Injection / Markdown XSS
+    return DOMPurify.sanitize(rendered, {
+      ADD_TAGS: ['button'],
+      ADD_ATTR: ['data-wiki-slug', 'data-wiki-label', 'target', 'rel'],
+      FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form'],
+    });
   }, [content, brokenSlugs]);
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
+
+    // 所有外链强制新标签页打开并附带安全 rel 属性
+    el.querySelectorAll('a[href]').forEach((a) => {
+      a.setAttribute('target', '_blank');
+      a.setAttribute('rel', 'noopener noreferrer');
+    });
 
     const codeBlocks = el.querySelectorAll('pre > code.language-mermaid');
     codeBlocks.forEach((codeEl, idx) => {

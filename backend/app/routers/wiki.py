@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, text
 from sqlalchemy.orm import Session
 
 from ..database import get_db
@@ -42,11 +42,36 @@ def _page_to_summary(row: WikiPage) -> WikiPageSummary:
 
 @router.get("/pages", response_model=list[WikiPageSummary])
 def list_wiki_pages(q: str = Query(default=""), db: Session = Depends(get_db)):
-    stmt = select(WikiPage).order_by(WikiPage.updated_at.desc())
     kw = q.strip()
-    if kw:
-        like_pat = f"%{kw}%"
-        stmt = stmt.where(
+    if not kw:
+        rows = db.scalars(select(WikiPage).order_by(WikiPage.updated_at.desc())).all()
+        return [_page_to_summary(r) for r in rows]
+
+    dialect_name = db.bind.dialect.name if db.bind is not None else ""
+    if dialect_name == "mysql" and len(kw) >= 2:
+        try:
+            # 优先命中 MySQL 8.0 FULLTEXT ngram 索引（ft_wiki_search）按相关度排序
+            slug_rows = db.execute(
+                text(
+                    "SELECT slug FROM wiki_pages "
+                    "WHERE MATCH(title, summary, content_preview) AGAINST(:q IN NATURAL LANGUAGE MODE) "
+                    "ORDER BY MATCH(title, summary, content_preview) AGAINST(:q IN NATURAL LANGUAGE MODE) DESC "
+                    "LIMIT 50"
+                ),
+                {"q": kw},
+            ).fetchall()
+            slugs = [r[0] for r in slug_rows]
+            if slugs:
+                rows = db.scalars(select(WikiPage).where(WikiPage.slug.in_(slugs))).all()
+                by_slug = {r.slug: r for r in rows}
+                return [_page_to_summary(by_slug[s]) for s in slugs if s in by_slug]
+        except Exception:
+            db.rollback()
+
+    like_pat = f"%{kw}%"
+    stmt = (
+        select(WikiPage)
+        .where(
             or_(
                 WikiPage.title.like(like_pat),
                 WikiPage.summary.like(like_pat),
@@ -54,6 +79,8 @@ def list_wiki_pages(q: str = Query(default=""), db: Session = Depends(get_db)):
                 WikiPage.slug.like(like_pat),
             )
         )
+        .order_by(WikiPage.updated_at.desc())
+    )
     rows = db.scalars(stmt).all()
     return [_page_to_summary(r) for r in rows]
 
@@ -104,22 +131,23 @@ def get_wiki_page(slug: str, db: Session = Depends(get_db)):
 def upsert_wiki_page(slug: str, req: WikiPageUpsertRequest, db: Session = Depends(get_db)):
     clean = slugify(slug)
     vault = VaultService()
-    try:
-        vault.write_wiki_page(
-            slug=clean,
-            title=req.title,
-            category=req.category,
-            tags=req.tags,
-            summary=req.summary,
-            content=req.content,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    with vault.write_lock():
+        try:
+            vault.write_wiki_page(
+                slug=clean,
+                title=req.title,
+                category=req.category,
+                tags=req.tags,
+                summary=req.summary,
+                content=req.content,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    vault.rebuild_index()
-    vault.append_log(f"[Manual] 更新 Wiki 页面 [[{clean}|{req.title}]]")
-    vault.git_commit(f"docs(wiki): 手动更新页面 {req.title[:50]}")
-    vault.sync_vault_to_db(db)
+        vault.rebuild_index()
+        vault.append_log(f"[Manual] 更新 Wiki 页面 [[{clean}|{req.title}]]")
+        vault.git_commit(f"docs(wiki): 手动更新页面 {req.title[:50]}")
+        vault.sync_vault_to_db(db)
     return get_wiki_page(clean, db)
 
 
@@ -127,16 +155,17 @@ def upsert_wiki_page(slug: str, req: WikiPageUpsertRequest, db: Session = Depend
 def delete_wiki_page(slug: str, db: Session = Depends(get_db)):
     clean = slugify(slug)
     vault = VaultService()
-    try:
-        removed = vault.delete_wiki_page(clean)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    if not removed:
-        raise HTTPException(status_code=404, detail="Wiki 页面不存在")
-    vault.rebuild_index()
-    vault.append_log(f"[Manual] 删除 Wiki 页面 {clean}")
-    vault.git_commit(f"docs(wiki): 删除页面 {clean}")
-    vault.sync_vault_to_db(db)
+    with vault.write_lock():
+        try:
+            removed = vault.delete_wiki_page(clean)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not removed:
+            raise HTTPException(status_code=404, detail="Wiki 页面不存在")
+        vault.rebuild_index()
+        vault.append_log(f"[Manual] 删除 Wiki 页面 {clean}")
+        vault.git_commit(f"docs(wiki): 删除页面 {clean}")
+        vault.sync_vault_to_db(db)
     return {"deleted": True, "slug": clean}
 
 

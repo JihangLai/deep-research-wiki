@@ -118,6 +118,7 @@ class CompilePreviewResponse(BaseModel):
     raw_archive_path: str
     log_entry: str
     engine_mode: Literal["llm", "heuristic"]
+    fallback_reason: str | None = None
     pages: list[CompilePageDiff]
 
 
@@ -152,6 +153,7 @@ class LintReportOut(BaseModel):
     broken_link_count: int
     gap_count: int
     summary: str | None
+    fallback_reason: str | None = None
     findings: list[LintFinding]
     created_at: datetime
 

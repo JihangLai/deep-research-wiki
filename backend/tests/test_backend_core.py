@@ -84,6 +84,7 @@ def test_compile_preview_apply_and_lint_flow(isolated_env: Path):
         compiler = WikiCompilerService(vault)
         preview = asyncio.run(compiler.preview_compile(db, run))
         assert preview.engine_mode == "heuristic"
+        assert preview.fallback_reason and "LLM_API_KEY" in preview.fallback_reason
         assert len(preview.pages) == 1
         assert preview.pages[0].diff.startswith("--- a/wiki/")
         assert (isolated_env / preview.raw_archive_path).exists()
@@ -102,6 +103,7 @@ def test_compile_preview_apply_and_lint_flow(isolated_env: Path):
         lint_out = asyncio.run(linter.run_lint(db))
         assert lint_out.page_count == 3
         assert lint_out.broken_link_count == 0  # 新建页面正好修补了种子页的断链！
+        assert lint_out.fallback_reason and "LLM_API_KEY" in lint_out.fallback_reason
     finally:
         db.close()
 
@@ -159,3 +161,25 @@ def test_fastapi_routes_integration(isolated_env: Path):
             files=[("files", ("malware.exe", b"MZ...", "application/octet-stream"))],
         )
         assert bad_resp.status_code == 400
+
+        # 测试中止研究接口（校验状态更新为 cancelled 且调用 Dify stop）
+        from app.routers import research as research_router
+
+        db = app_db.SessionLocal()
+        try:
+            db.add(ResearchRun(id="run-stop-001", topic="待中止课题", mode="fast", include_arxiv=False, status="running"))
+            db.commit()
+        finally:
+            db.close()
+
+        with research_router._ACTIVE_TASKS_LOCK:
+            research_router._ACTIVE_TASKS["run-stop-001"] = {"task_id": "dify-task-xyz", "cancelled": False}
+        try:
+            stop_resp = client.post("/api/research/runs/run-stop-001/stop")
+            assert stop_resp.status_code == 200
+            assert stop_resp.json()["stopped"] is True
+            run_detail = client.get("/api/research/runs/run-stop-001").json()
+            assert run_detail["status"] == "cancelled"
+        finally:
+            with research_router._ACTIVE_TASKS_LOCK:
+                research_router._ACTIVE_TASKS.pop("run-stop-001", None)

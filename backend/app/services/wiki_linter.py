@@ -101,6 +101,7 @@ class WikiLinterService:
         # 3. LLM 语义层：跨页观点冲突、潜在过期结论与知识盲区
         run_mode = "rule_only"
         llm_summary = ""
+        fallback_reason: str | None = None
         if self.llm.is_ready() and pages:
             digest_blocks = []
             for p in pages[:18]:
@@ -116,31 +117,37 @@ class WikiLinterService:
             )
             try:
                 parsed = await self.llm.chat_json(LINT_SYSTEM_PROMPT, user_prompt, temperature=0.2)
-                run_mode = "hybrid"
-                llm_summary = str(parsed.get("summary") or "").strip()
-                raw_findings = parsed.get("findings")
-                if isinstance(raw_findings, list):
-                    for item in raw_findings[:6]:
-                        if not isinstance(item, dict):
-                            continue
-                        kind = str(item.get("kind") or "gap").strip()
-                        if kind not in ("conflict", "stale", "gap"):
-                            kind = "gap"
-                        sev = str(item.get("severity") or "medium").strip()
-                        if sev not in ("high", "medium", "low"):
-                            sev = "medium"
-                        findings.append(
-                            LintFinding(
-                                kind=kind,  # type: ignore[arg-type]
-                                severity=sev,  # type: ignore[arg-type]
-                                title=str(item.get("title") or "待核查问题")[:100],
-                                pages=[str(x) for x in (item.get("pages") or []) if str(x).strip()],
-                                detail=str(item.get("detail") or "").strip()[:400],
-                                suggested_topic=(str(item.get("suggested_topic")).strip() if item.get("suggested_topic") else None),
+                if not parsed:
+                    fallback_reason = "LLM 巡检返回非预期 JSON，已仅保留确定性规则检测结果"
+                else:
+                    run_mode = "hybrid"
+                    llm_summary = str(parsed.get("summary") or "").strip()
+                    raw_findings = parsed.get("findings")
+                    if isinstance(raw_findings, list):
+                        for item in raw_findings[:6]:
+                            if not isinstance(item, dict):
+                                continue
+                            kind = str(item.get("kind") or "gap").strip()
+                            if kind not in ("conflict", "stale", "gap"):
+                                kind = "gap"
+                            sev = str(item.get("severity") or "medium").strip()
+                            if sev not in ("high", "medium", "low"):
+                                sev = "medium"
+                            findings.append(
+                                LintFinding(
+                                    kind=kind,  # type: ignore[arg-type]
+                                    severity=sev,  # type: ignore[arg-type]
+                                    title=str(item.get("title") or "待核查问题")[:100],
+                                    pages=[str(x) for x in (item.get("pages") or []) if str(x).strip()],
+                                    detail=str(item.get("detail") or "").strip()[:400],
+                                    suggested_topic=(str(item.get("suggested_topic")).strip() if item.get("suggested_topic") else None),
+                                )
                             )
-                        )
-            except Exception:
+            except Exception as exc:
                 run_mode = "rule_only"
+                fallback_reason = f"LLM 语义巡检调用失败（{type(exc).__name__}: {str(exc)[:160]}），已降级为规则检测"
+        elif not self.llm.is_ready():
+            fallback_reason = "未配置 LLM_API_KEY，当前仅执行确定性规则检测（断链/孤岛/超期）"
 
         conflict_cnt = sum(1 for f in findings if f.kind == "conflict")
         stale_cnt = sum(1 for f in findings if f.kind == "stale")
@@ -178,6 +185,7 @@ class WikiLinterService:
             broken_link_count=record.broken_link_count,
             gap_count=record.gap_count,
             summary=record.summary,
+            fallback_reason=fallback_reason,
             findings=findings,
             created_at=record.created_at,
         )

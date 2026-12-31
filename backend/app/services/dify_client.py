@@ -99,3 +99,21 @@ class DifyWorkflowClient:
                         continue
                     if isinstance(evt, dict):
                         yield evt
+
+    async def stop_workflow(self, task_id: str, user: str = "deep-research-wiki") -> tuple[bool, str]:
+        """向 Dify 发送真实中止指令，避免前端断开后后台继续消耗模型 Token。"""
+        if not task_id or not self.is_ready():
+            return False, "缺少 task_id 或未配置 DIFY_API_KEY"
+        url = f"{self.base_url}/workflows/tasks/{task_id}/stop"
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.post(url, headers=headers, json={"user": user})
+            if resp.status_code < 400:
+                return True, "ok"
+            return False, f"HTTP {resp.status_code}: {resp.text[:200]}"
+        except Exception as exc:
+            return False, str(exc)

@@ -4,15 +4,20 @@ import difflib
 import hashlib
 import re
 import subprocess
+import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..models import WikiLink, WikiPage, utcnow_naive
+
+# 进程级可重入写锁：串行化 Vault 文件写盘、Git 提交与 MySQL 双链同步，避免 .git/index.lock 竞态
+_VAULT_WRITE_LOCK = threading.RLock()
 
 WIKILINK_RE = re.compile(r"\[\[([^\]|]+?)(?:\|([^\]]+?))?\]\]")
 FRONTMATTER_RE = re.compile(r"^---\s*\n([\s\S]*?)\n---\s*\n?", re.MULTILINE)
@@ -125,7 +130,16 @@ class VaultService:
         self.index_path = self.wiki_dir / "index.md"
         self.log_path = self.root / "log.md"
 
+    @contextmanager
+    def write_lock(self):
+        with _VAULT_WRITE_LOCK:
+            yield
+
     def ensure_initialized(self) -> None:
+        with self.write_lock():
+            self._ensure_initialized_locked()
+
+    def _ensure_initialized_locked(self) -> None:
         self.raw_dir.mkdir(parents=True, exist_ok=True)
         self.wiki_dir.mkdir(parents=True, exist_ok=True)
 
@@ -231,29 +245,32 @@ class VaultService:
         summary: str,
         content: str,
     ) -> Path:
-        path = self._safe_wiki_path(slug)
-        rendered = render_page_markdown(
-            title=title,
-            category=category,
-            tags=tags,
-            summary=summary,
-            body=content,
-        )
-        path.write_text(rendered, encoding="utf-8")
-        return path
+        with self.write_lock():
+            path = self._safe_wiki_path(slug)
+            rendered = render_page_markdown(
+                title=title,
+                category=category,
+                tags=tags,
+                summary=summary,
+                body=content,
+            )
+            path.write_text(rendered, encoding="utf-8")
+            return path
 
     def delete_wiki_page(self, slug: str) -> bool:
-        path = self._safe_wiki_path(slug)
-        if not path.exists():
-            return False
-        path.unlink()
-        return True
+        with self.write_lock():
+            path = self._safe_wiki_path(slug)
+            if not path.exists():
+                return False
+            path.unlink()
+            return True
 
     def append_log(self, entry: str) -> None:
-        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-        line = f"- `{stamp}` {entry.strip()}\n"
-        with self.log_path.open("a", encoding="utf-8") as f:
-            f.write(line)
+        with self.write_lock():
+            stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            line = f"- `{stamp}` {entry.strip()}\n"
+            with self.log_path.open("a", encoding="utf-8") as f:
+                f.write(line)
 
     def read_index(self) -> str:
         if not self.index_path.exists():
@@ -312,14 +329,14 @@ class VaultService:
             return 1, str(exc)
 
     def git_commit(self, message: str) -> str | None:
-        self._run_git(["add", "-A"])
-        rc, _ = self._run_git(["commit", "-m", message])
-        if rc != 0:
-            # 可能工作区无实质 diff
+        with self.write_lock():
+            self._run_git(["add", "-A"])
+            rc, _ = self._run_git(["commit", "-m", message])
+            if rc != 0:
+                _, head = self._run_git(["rev-parse", "--short", "HEAD"])
+                return head if head and "fatal" not in head.lower() else None
             _, head = self._run_git(["rev-parse", "--short", "HEAD"])
-            return head if head and "fatal" not in head.lower() else None
-        _, head = self._run_git(["rev-parse", "--short", "HEAD"])
-        return head or None
+            return head or None
 
     def get_git_log(self, limit: int = 15) -> list[dict[str, str]]:
         rc, out = self._run_git(["log", f"-n{limit}", "--pretty=format:%h|%ad|%s", "--date=short"])
@@ -333,8 +350,12 @@ class VaultService:
         return items
 
     def sync_vault_to_db(self, db: Session) -> dict[str, int]:
-        """将本地 vault/wiki/*.md 与 MySQL wiki_pages、wiki_links 双向索引同步。"""
-        self.ensure_initialized()
+        """将本地 vault/wiki/*.md 与 MySQL wiki_pages、wiki_links 双向索引同步（互斥锁保护）。"""
+        with self.write_lock():
+            return self._sync_vault_to_db_locked(db)
+
+    def _sync_vault_to_db_locked(self, db: Session) -> dict[str, int]:
+        self._ensure_initialized_locked()
         _, latest_commit = self._run_git(["rev-parse", "--short", "HEAD"])
         commit_hash = latest_commit if latest_commit and "fatal" not in latest_commit.lower() else None
 
@@ -434,11 +455,40 @@ class VaultService:
         db.commit()
         return {"pages": len(disk_pages), "links": len(dedup_edges), "broken_links": broken_count}
 
+    def _fetch_candidate_pages(self, db: Session, topic: str, limit: int = 20) -> list[WikiPage]:
+        """两阶段召回粗排：MySQL 8.0 优先命中 FULLTEXT ngram 索引，SQLite/未命中时限量回退。"""
+        dialect_name = db.bind.dialect.name if db.bind is not None else ""
+        clean_q = (topic or "").strip()
+
+        if dialect_name == "mysql" and len(clean_q) >= 2:
+            try:
+                slug_rows = db.execute(
+                    text(
+                        "SELECT slug FROM wiki_pages "
+                        "WHERE MATCH(title, summary, content_preview) AGAINST(:q IN NATURAL LANGUAGE MODE) "
+                        "ORDER BY MATCH(title, summary, content_preview) AGAINST(:q IN NATURAL LANGUAGE MODE) DESC "
+                        "LIMIT :lim"
+                    ),
+                    {"q": clean_q, "lim": limit},
+                ).fetchall()
+                slugs = [r[0] for r in slug_rows]
+                if slugs:
+                    rows = db.scalars(select(WikiPage).where(WikiPage.slug.in_(slugs))).all()
+                    by_slug = {r.slug: r for r in rows}
+                    return [by_slug[s] for s in slugs if s in by_slug]
+            except Exception:
+                # 若索引缺失或查询语法异常，降级为最近更新的有限集合
+                db.rollback()
+
+        return list(db.scalars(select(WikiPage).order_by(WikiPage.updated_at.desc()).limit(max(limit, 30))).all())
+
     def lookup_wiki_context(self, db: Session, topic: str, top_k: int = 3, max_chars: int = 5600) -> dict[str, Any]:
-        """研究前读取 wiki/index.md 与 MySQL 元数据索引，挑出最相关的已有 Wiki 页面组装 wiki_context。"""
+        """研究前两阶段召回：MySQL FULLTEXT ngram 粗排 + 标题/标签/摘要加权精排组装 wiki_context。"""
         query_tokens = _extract_tokens(topic)
-        pages = db.scalars(select(WikiPage)).all()
-        if not pages or not query_tokens:
+        if not query_tokens:
+            return {"matched_slugs": [], "matched_titles": [], "wiki_context": ""}
+        pages = self._fetch_candidate_pages(db, topic, limit=20)
+        if not pages:
             return {"matched_slugs": [], "matched_titles": [], "wiki_context": ""}
 
         scored: list[tuple[float, WikiPage]] = []
