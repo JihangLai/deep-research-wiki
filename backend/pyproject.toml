@@ -1,0 +1,24 @@
+[project]
+name = "deep-research-wiki-backend"
+version = "0.1.0"
+description = "Deep Research + LLM Wiki 全栈研究知识库后端（FastAPI + MySQL 8.0 + Git/Markdown）"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "sqlalchemy>=2.0.36",
+    "pymysql>=1.1.1",
+    "cryptography>=43.0.0",
+    "httpx>=0.28.0",
+    "pydantic-settings>=2.6.0",
+    "python-dotenv>=1.0.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

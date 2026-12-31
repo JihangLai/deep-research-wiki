@@ -1,0 +1,112 @@
+import { useEffect, useMemo, useRef } from 'react';
+import { marked } from 'marked';
+import mermaid from 'mermaid';
+
+mermaid.initialize({
+  startOnLoad: false,
+  theme: 'neutral',
+  securityLevel: 'strict',
+  fontFamily: 'PingFang SC, Microsoft YaHei, sans-serif',
+});
+
+interface MarkdownRendererProps {
+  content: string;
+  onWikiLinkClick?: (slug: string, label: string) => void;
+  brokenSlugs?: Set<string>;
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function slugifyClient(text: string): string {
+  return (
+    text
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-zA-Z0-9\u4e00-\u9fff_-]+/g, '-')
+      .replace(/^[-_]+|[-_]+$/g, '') || 'untitled'
+  );
+}
+
+/** 轻量预处理：保留代码块不变，仅把正文里的 [[target|label]] 转换为可交互按钮标记 */
+function preprocessWikiLinks(md: string, brokenSlugs?: Set<string>): string {
+  const parts = md.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
+  return parts
+    .map((segment, idx) => {
+      if (idx % 2 === 1) return segment;
+      return segment.replace(/\[\[([^\]|]+?)(?:\|([^\]]+?))?\]\]/g, (_m, target: string, label?: string) => {
+        const cleanTarget = target.trim();
+        const slug = slugifyClient(cleanTarget);
+        const text = (label || cleanTarget).trim();
+        const isBroken = brokenSlugs?.has(slug);
+        const cls = isBroken
+          ? 'inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 border-dashed text-xs font-medium hover:bg-rose-100 cursor-pointer no-underline'
+          : 'inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200 text-xs font-medium hover:bg-blue-100 cursor-pointer no-underline';
+        return `<button type="button" data-wiki-slug="${escapeHtml(slug)}" data-wiki-label="${escapeHtml(text)}" class="${cls}">${escapeHtml(text)}${isBroken ? ' ?' : ''}</button>`;
+      });
+    })
+    .join('');
+}
+
+export function MarkdownRenderer({ content, onWikiLinkClick, brokenSlugs }: MarkdownRendererProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const html = useMemo(() => {
+    const processed = preprocessWikiLinks(content || '', brokenSlugs);
+    const rendered = marked.parse(processed, { async: false, gfm: true, breaks: false }) as string;
+    // 基础 XSS 清理：剔除 script 标签与内联事件
+    return rendered
+      .replace(/<script[\s\S]*?<\/script>/gi, '')
+      .replace(/\son\w+="[^"]*"/gi, '')
+      .replace(/\son\w+='[^']*'/gi, '');
+  }, [content, brokenSlugs]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const codeBlocks = el.querySelectorAll('pre > code.language-mermaid');
+    codeBlocks.forEach((codeEl, idx) => {
+      const pre = codeEl.parentElement;
+      if (!pre) return;
+      const source = codeEl.textContent || '';
+      const wrapper = document.createElement('div');
+      wrapper.className = 'my-4 p-3 bg-white border border-stone-200 rounded-lg overflow-x-auto flex justify-center';
+      const id = `mermaid-svg-${Date.now()}-${idx}`;
+      mermaid
+        .render(id, source)
+        .then(({ svg }) => {
+          wrapper.innerHTML = svg;
+          pre.replaceWith(wrapper);
+        })
+        .catch(() => {
+          // 图表语法异常时保留原代码块不崩溃
+        });
+    });
+  }, [html]);
+
+  const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    const btn = target.closest('button[data-wiki-slug]') as HTMLElement | null;
+    if (btn && onWikiLinkClick) {
+      e.preventDefault();
+      const slug = btn.getAttribute('data-wiki-slug') || '';
+      const label = btn.getAttribute('data-wiki-label') || slug;
+      onWikiLinkClick(slug, label);
+    }
+  };
+
+  return (
+    <div
+      ref={containerRef}
+      onClick={handleClick}
+      className="prose-wiki"
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
+}

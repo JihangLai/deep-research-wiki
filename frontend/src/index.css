@@ -1,0 +1,112 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: "Inter", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    background-color: #faf9f5;
+    color: #1c1917;
+  }
+}
+
+/* 优雅的研报与 Wiki Markdown 排版 */
+.prose-wiki {
+  font-size: 0.94rem;
+  line-height: 1.75;
+  color: #292524;
+}
+.prose-wiki h1 {
+  font-size: 1.5rem;
+  font-weight: 700;
+  margin-top: 0.25rem;
+  margin-bottom: 1rem;
+  color: #0c0a09;
+  letter-spacing: -0.01em;
+}
+.prose-wiki h2 {
+  font-size: 1.15rem;
+  font-weight: 650;
+  margin-top: 1.6rem;
+  margin-bottom: 0.65rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid #e7e5e0;
+  color: #1c1917;
+}
+.prose-wiki h3 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin-top: 1.2rem;
+  margin-bottom: 0.45rem;
+  color: #1c1917;
+}
+.prose-wiki p {
+  margin-bottom: 0.85rem;
+}
+.prose-wiki ul,
+.prose-wiki ol {
+  margin-bottom: 0.85rem;
+  padding-left: 1.4rem;
+}
+.prose-wiki ul {
+  list-style-type: disc;
+}
+.prose-wiki ol {
+  list-style-type: decimal;
+}
+.prose-wiki li {
+  margin-bottom: 0.3rem;
+}
+.prose-wiki blockquote {
+  border-left: 3px solid #1e40af;
+  background: #f3f4f6;
+  padding: 0.55rem 0.9rem;
+  margin: 0.9rem 0;
+  border-radius: 0 0.4rem 0.4rem 0;
+  color: #44403c;
+}
+.prose-wiki a {
+  color: #1d4ed8;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  word-break: break-all;
+}
+.prose-wiki code {
+  font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  font-size: 0.84em;
+  background: #f1efe9;
+  padding: 0.12rem 0.32rem;
+  border-radius: 0.25rem;
+}
+.prose-wiki pre {
+  background: #1c1917;
+  color: #f5f5f4;
+  padding: 0.85rem 1rem;
+  border-radius: 0.5rem;
+  overflow-x: auto;
+  margin: 0.9rem 0;
+}
+.prose-wiki pre code {
+  background: transparent;
+  padding: 0;
+  color: inherit;
+}
+.prose-wiki table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1rem 0;
+  font-size: 0.88rem;
+}
+.prose-wiki th,
+.prose-wiki td {
+  border: 1px solid #e7e5e0;
+  padding: 0.5rem 0.7rem;
+  text-align: left;
+}
+.prose-wiki th {
+  background: #f5f4ef;
+  font-weight: 600;
+}
+.prose-wiki hr {
+  border: none;
+  border-top: 1px solid #e7e5e0;
+  margin: 1.4rem 0;
+}

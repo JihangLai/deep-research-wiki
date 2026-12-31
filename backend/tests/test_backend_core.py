@@ -1,0 +1,127 @@
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import config as app_config
+from app import database as app_db
+from app.models import ResearchRun
+from app.services.dify_client import parse_audit_summary
+from app.services.vault_service import VaultService, extract_wikilinks, slugify
+from app.services.wiki_compiler import WikiCompilerService
+from app.services.wiki_linter import WikiLinterService
+
+
+@pytest.fixture()
+def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    vault_dir = tmp_path / "vault"
+    db_file = tmp_path / "test_wiki.db"
+    monkeypatch.setattr(app_config.settings, "vault_dir", str(vault_dir))
+    monkeypatch.setattr(app_config.settings, "database_url", f"sqlite:///{db_file.as_posix()}")
+    monkeypatch.setattr(app_config.settings, "llm_api_key", "")
+    monkeypatch.setattr(app_config.settings, "dify_api_key", "")
+
+    app_db.reconfigure_database(f"sqlite:///{db_file.as_posix()}")
+    ok, msg = app_db.ensure_mysql_database_and_tables()
+    assert ok, msg
+    yield vault_dir
+
+
+def test_parse_audit_summary_and_wikilinks():
+    parsed = parse_audit_summary("信源池 12 条 | 正文引用 10 条 | 核验通过 9 条 | 核验率 90.0% | 未证实 1 条")
+    assert parsed["audit_source_count"] == 12
+    assert parsed["audit_cited_count"] == 10
+    assert parsed["audit_verified_count"] == 9
+    assert parsed["audit_unverified_count"] == 1
+    assert parsed["audit_rate"] == 90.0
+
+    md = "正文参考 [[向量数据库选型]] 和 [[llm-wiki-架构|LLM Wiki]]，忽略代码块 `[[fake-link]]`"
+    links = extract_wikilinks(md)
+    assert [slug for slug, _ in links] == [slugify("向量数据库选型"), slugify("llm-wiki-架构")]
+
+
+def test_vault_sync_lookup_and_path_safety(isolated_env: Path):
+    vault = VaultService(isolated_env)
+    vault.ensure_initialized()
+
+    with pytest.raises(ValueError):
+        vault.write_wiki_page("index", "非法索引", "concept", [], "", "body")
+
+    db = app_db.SessionLocal()
+    try:
+        stats = vault.sync_vault_to_db(db)
+        assert stats["pages"] == 2
+        assert stats["broken_links"] == 1  # 种子页包含 1 个故意保留的待补充断链
+
+        ctx = vault.lookup_wiki_context(db, "对比 Qdrant 和 pgvector 向量数据库选型")
+        assert "向量数据库选型" in ctx["matched_slugs"]
+        assert "pgvector" in ctx["wiki_context"]
+    finally:
+        db.close()
+
+
+def test_compile_preview_apply_and_lint_flow(isolated_env: Path):
+    vault = VaultService(isolated_env)
+    vault.ensure_initialized()
+    db = app_db.SessionLocal()
+    try:
+        vault.sync_vault_to_db(db)
+        run = ResearchRun(
+            id="run-test-001",
+            topic="RAG 评估指标体系",
+            mode="fast",
+            include_arxiv=False,
+            status="succeeded",
+            report_markdown="# RAG 评估指标体系\n\n忠实度、相关性与上下文召回率是核心指标。\n",
+            audit_summary="信源池 5 条 | 正文引用 3 条 | 核验通过 3 条 | 核验率 100.0% | 未证实 0 条",
+        )
+        db.add(run)
+        db.commit()
+
+        compiler = WikiCompilerService(vault)
+        preview = asyncio.run(compiler.preview_compile(db, run))
+        assert preview.engine_mode == "heuristic"
+        assert len(preview.pages) == 1
+        assert preview.pages[0].diff.startswith("--- a/wiki/")
+        assert (isolated_env / preview.raw_archive_path).exists()
+
+        from app.schemas import CompileApplyRequest
+
+        applied = compiler.apply_compile(
+            db,
+            CompileApplyRequest(run_id=run.id, log_entry=preview.log_entry, pages=preview.pages),
+        )
+        assert applied.index_updated is True
+        assert applied.git_commit is not None
+        assert len(applied.written_slugs) == 1
+
+        linter = WikiLinterService(vault)
+        lint_out = asyncio.run(linter.run_lint(db))
+        assert lint_out.page_count == 3
+        assert lint_out.broken_link_count == 0  # 新建页面正好修补了种子页的断链！
+    finally:
+        db.close()
+
+
+def test_fastapi_routes_integration(isolated_env: Path):
+    from app.main import app
+
+    with TestClient(app) as client:
+        h = client.get("/api/health")
+        assert h.status_code == 200
+        assert h.json()["database"]["ok"] is True
+
+        pages = client.get("/api/wiki/pages")
+        assert pages.status_code == 200
+        assert len(pages.json()) >= 2
+
+        graph = client.get("/api/wiki/graph")
+        assert graph.status_code == 200
+        assert len(graph.json()["edges"]) >= 2
+
+        lookup = client.post("/api/wiki/context/lookup", params={"topic": "pgvector 混合检索"})
+        assert lookup.status_code == 200
+        assert len(lookup.json()["matched_slugs"]) >= 1
