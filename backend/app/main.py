@@ -8,6 +8,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from .config import settings
 from .database import SessionLocal, check_db_health, ensure_mysql_database_and_tables
 from .routers import research, wiki
+from .services.embedding_client import OllamaEmbeddingClient
+from .services.milvus_service import MilvusVectorService
 from .services.vault_service import VaultService
 
 _startup_db_error: str | None = None
@@ -54,12 +56,26 @@ app.include_router(wiki.router)
 @app.get("/api/health")
 def health():
     db_ok, db_detail = check_db_health()
+    mv_ok, mv_detail = MilvusVectorService().check_health()
+    emb_ok, emb_detail = OllamaEmbeddingClient().check_health()
     return {
         "status": "ok" if db_ok else "degraded",
         "database": {
             "ok": db_ok,
             "target": f"{settings.mysql_host}:{settings.mysql_port}/{settings.mysql_database}",
             "detail": db_detail if db_ok else (_startup_db_error or db_detail),
+        },
+        "milvus": {
+            "ok": mv_ok,
+            "uri": settings.milvus_uri,
+            "detail": mv_detail,
+        },
+        "embedding": {
+            "ok": emb_ok,
+            "base_url": settings.ollama_base_url,
+            "model": settings.embedding_model,
+            "dim": settings.embedding_dim,
+            "detail": emb_detail,
         },
         "dify": {
             "configured": settings.is_dify_configured(),

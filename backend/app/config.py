@@ -31,6 +31,12 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_model: str = "mimo-v2.6-flash"
 
+    # Milvus 向量数据库 + 本机 Ollama Embedding
+    milvus_uri: str = "http://127.0.0.1:19530"
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    embedding_model: str = "mofanke/acge_text_embedding:latest"
+    embedding_dim: int = 1024
+
     # 本地 Git/Markdown Vault
     vault_dir: str = str(PROJECT_ROOT / "vault")
     backend_port: int = 8000

@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..models import WikiLink, WikiPage, utcnow_naive
+from .milvus_service import MilvusVectorService
 
 # 进程级可重入写锁：串行化 Vault 文件写盘、Git 提交与 MySQL 双链同步，避免 .git/index.lock 竞态
 _VAULT_WRITE_LOCK = threading.RLock()
@@ -120,6 +121,16 @@ def _extract_tokens(text: str) -> set[str]:
             for i in range(len(tok) - 1):
                 tokens.add(tok[i : i + 2])
     return tokens
+
+
+def rrf_fuse(mysql_slugs: list[str], milvus_slugs: list[str], k: int = 60) -> list[str]:
+    """倒数排名融合（Reciprocal Rank Fusion）：将 MySQL 词法排序与 Milvus 语义排序无量纲融合。"""
+    scores: dict[str, float] = {}
+    for rank, slug in enumerate(mysql_slugs, start=1):
+        scores[slug] = scores.get(slug, 0.0) + 1.0 / (k + rank)
+    for rank, slug in enumerate(milvus_slugs, start=1):
+        scores[slug] = scores.get(slug, 0.0) + 1.0 / (k + rank)
+    return [slug for slug, _ in sorted(scores.items(), key=lambda x: x[1], reverse=True)]
 
 
 class VaultService:
@@ -394,8 +405,9 @@ class VaultService:
                 if target_slug != slug:
                     all_edges.append((slug, target_slug, label))
 
-        # 同步 wiki_pages
+        # 同步 wiki_pages，并记录变更与删除清单用于增量同步 Milvus（保证三端强一致）
         existing_rows = {row.slug: row for row in db.scalars(select(WikiPage)).all()}
+        changed_for_milvus: list[dict[str, Any]] = []
         for slug, info in disk_pages.items():
             row = existing_rows.get(slug)
             if row is None:
@@ -413,6 +425,7 @@ class VaultService:
                         git_commit=info["git_commit"],
                     )
                 )
+                changed_for_milvus.append(info)
             elif row.content_hash != info["content_hash"]:
                 row.title = info["title"]
                 row.category = info["category"]
@@ -424,9 +437,11 @@ class VaultService:
                 row.word_count = info["word_count"]
                 row.git_commit = info["git_commit"]
                 row.updated_at = utcnow_naive()
+                changed_for_milvus.append(info)
 
         # 删除磁盘上已不存在的旧记录
-        for stale_slug in set(existing_rows.keys()) - set(disk_pages.keys()):
+        stale_slugs = list(set(existing_rows.keys()) - set(disk_pages.keys()))
+        for stale_slug in stale_slugs:
             db.delete(existing_rows[stale_slug])
 
         # 重建有向双链边表并精准标记断链
@@ -453,7 +468,42 @@ class VaultService:
                 )
             )
         db.commit()
-        return {"pages": len(disk_pages), "links": len(dedup_edges), "broken_links": broken_count}
+
+        # 增量同步变更/删除的 Wiki 向量到 Milvus（服务未启动时安全跳过，不阻塞主链路）
+        milvus_synced = 0
+        if settings.milvus_uri.strip():
+            try:
+                mv = MilvusVectorService()
+                ok, _ = mv.check_health()
+                if ok:
+                    # 若 Milvus 集合尚为空，则全量补齐所有磁盘页
+                    targets = changed_for_milvus
+                    if not targets and disk_pages:
+                        probe = mv.search_wiki_slugs("知识", top_k=1)
+                        if not probe:
+                            targets = list(disk_pages.values())
+                    for info in targets:
+                        raw_txt = self.read_wiki_raw(info["slug"]) or ""
+                        _, body_txt = parse_frontmatter(raw_txt)
+                        mv.upsert_wiki_page(
+                            slug=info["slug"],
+                            title=info["title"],
+                            category=info["category"],
+                            content_hash=info["content_hash"],
+                            body=body_txt,
+                        )
+                        milvus_synced += 1
+                    for stale_slug in stale_slugs:
+                        mv.delete_wiki_page(stale_slug)
+            except Exception:
+                pass
+
+        return {
+            "pages": len(disk_pages),
+            "links": len(dedup_edges),
+            "broken_links": broken_count,
+            "milvus_synced": milvus_synced,
+        }
 
     def _fetch_candidate_pages(self, db: Session, topic: str, limit: int = 20) -> list[WikiPage]:
         """两阶段召回粗排：MySQL 8.0 优先命中 FULLTEXT ngram 索引，SQLite/未命中时限量回退。"""
@@ -483,14 +533,13 @@ class VaultService:
         return list(db.scalars(select(WikiPage).order_by(WikiPage.updated_at.desc()).limit(max(limit, 30))).all())
 
     def lookup_wiki_context(self, db: Session, topic: str, top_k: int = 3, max_chars: int = 5600) -> dict[str, Any]:
-        """研究前两阶段召回：MySQL FULLTEXT ngram 粗排 + 标题/标签/摘要加权精排组装 wiki_context。"""
+        """研究前多路混合召回：MySQL FULLTEXT ngram 词法路 + Milvus 语义向量路 -> RRF 倒数排名融合。"""
         query_tokens = _extract_tokens(topic)
         if not query_tokens:
-            return {"matched_slugs": [], "matched_titles": [], "wiki_context": ""}
-        pages = self._fetch_candidate_pages(db, topic, limit=20)
-        if not pages:
-            return {"matched_slugs": [], "matched_titles": [], "wiki_context": ""}
+            return {"matched_slugs": [], "matched_titles": [], "wiki_context": "", "retrieval_mode": "none"}
 
+        # 路 1：MySQL 精确词法粗排 + 标题/标签/摘要加权精排
+        pages = self._fetch_candidate_pages(db, topic, limit=20)
         scored: list[tuple[float, WikiPage]] = []
         for page in pages:
             title_tokens = _extract_tokens(page.title)
@@ -508,9 +557,36 @@ class VaultService:
                 scored.append((score, page))
 
         scored.sort(key=lambda item: item[0], reverse=True)
-        selected = [p for _, p in scored[:top_k]]
+        mysql_slugs = [p.slug for _, p in scored[:10]]
+
+        # 路 2：Milvus 语义向量召回（解决跨词同义检索盲区）
+        milvus_slugs: list[str] = []
+        if settings.milvus_uri.strip():
+            try:
+                mv = MilvusVectorService()
+                hits = mv.search_wiki_slugs(topic, top_k=10)
+                # 仅保留余弦相似度达到基本相关阈值的候选
+                milvus_slugs = [h["slug"] for h in hits if h.get("score", 0.0) >= 0.30]
+            except Exception:
+                milvus_slugs = []
+
+        if mysql_slugs and milvus_slugs:
+            retrieval_mode = "hybrid_rrf"
+            fused_slugs = rrf_fuse(mysql_slugs, milvus_slugs, k=60)[:top_k]
+        elif milvus_slugs:
+            retrieval_mode = "milvus_only"
+            fused_slugs = milvus_slugs[:top_k]
+        elif mysql_slugs:
+            retrieval_mode = "mysql_only"
+            fused_slugs = mysql_slugs[:top_k]
+        else:
+            return {"matched_slugs": [], "matched_titles": [], "wiki_context": "", "retrieval_mode": "none"}
+
+        page_rows = db.scalars(select(WikiPage).where(WikiPage.slug.in_(fused_slugs))).all()
+        by_slug = {p.slug: p for p in page_rows}
+        selected = [by_slug[s] for s in fused_slugs if s in by_slug]
         if not selected:
-            return {"matched_slugs": [], "matched_titles": [], "wiki_context": ""}
+            return {"matched_slugs": [], "matched_titles": [], "wiki_context": "", "retrieval_mode": "none"}
 
         blocks: list[str] = []
         used_slugs: list[str] = []
@@ -535,4 +611,5 @@ class VaultService:
             "matched_slugs": used_slugs,
             "matched_titles": used_titles,
             "wiki_context": "\n\n---\n\n".join(blocks)[:max_chars],
+            "retrieval_mode": retrieval_mode,
         }

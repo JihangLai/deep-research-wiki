@@ -12,8 +12,9 @@ from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from ..config import settings
 from ..database import SessionLocal, get_db
-from ..models import ResearchEvent, ResearchRun, utcnow_naive
+from ..models import ResearchEvent, ResearchRun, UploadedFile, utcnow_naive
 from ..schemas import (
     ResearchCreateRequest,
     ResearchEventOut,
@@ -27,6 +28,7 @@ from ..services.file_parser import (
     merge_wiki_and_attachments_context,
     parse_and_archive_upload,
 )
+from ..services.milvus_service import MilvusVectorService
 from ..services.vault_service import VaultService
 
 router = APIRouter(prefix="/api/research", tags=["research"])
@@ -135,22 +137,72 @@ def export_run_markdown(run_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/attachments/parse", response_model=list[UploadedAttachment])
-async def parse_attachments(files: list[UploadFile] = File(...)):
-    """解析用户上传的本地参考文档（PDF/DOCX/MD/TXT/CSV/代码等）并归档至 vault/raw/uploads/。"""
+async def parse_attachments(files: list[UploadFile] = File(...), db: Session = Depends(get_db)):
+    """解析上传的本地文档、按 file_hash 幂等防重并自动切片向量化写入 Milvus（服务离线时优雅降级为摘录模式）。"""
     if not files:
         raise HTTPException(status_code=400, detail="请至少选择一个文件")
     if len(files) > MAX_FILES_PER_REQUEST:
         raise HTTPException(status_code=400, detail=f"单次最多上传 {MAX_FILES_PER_REQUEST} 个文件")
 
     vault = VaultService()
+    mv = MilvusVectorService() if settings.milvus_uri.strip() else None
     parsed_items: list[UploadedAttachment] = []
+
     for f in files:
         raw = await f.read()
         try:
             item = parse_and_archive_upload(vault, f.filename or "untitled.txt", raw)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        full_text = str(item.pop("full_text", ""))
+        file_hash = str(item.get("file_hash") or "")
+        existing = db.get(UploadedFile, file_hash) if file_hash else None
+        dedup_hit = False
+        chunk_count = 0
+        milvus_indexed = False
+
+        if existing is not None and existing.milvus_indexed and existing.chunk_count > 0:
+            dedup_hit = True
+            chunk_count = existing.chunk_count
+            milvus_indexed = True
+        else:
+            if mv is not None and full_text:
+                try:
+                    chunk_count = mv.index_uploaded_document(
+                        file_hash=file_hash,
+                        filename=str(item["filename"]),
+                        cleaned_text=full_text,
+                    )
+                    milvus_indexed = chunk_count > 0
+                except Exception:
+                    milvus_indexed = False
+                    chunk_count = 0
+
+            if file_hash:
+                if existing is None:
+                    db.add(
+                        UploadedFile(
+                            file_hash=file_hash,
+                            filename=str(item["filename"]),
+                            ext=str(item["ext"]),
+                            size_bytes=int(item["size_bytes"]),
+                            char_count=int(item["char_count"]),
+                            saved_path=str(item["saved_path"]),
+                            chunk_count=chunk_count,
+                            milvus_indexed=milvus_indexed,
+                        )
+                    )
+                else:
+                    existing.chunk_count = chunk_count
+                    existing.milvus_indexed = milvus_indexed
+                db.commit()
+
+        item["chunk_count"] = chunk_count
+        item["milvus_indexed"] = milvus_indexed
+        item["dedup_hit"] = dedup_hit
         parsed_items.append(UploadedAttachment(**item))
+
     return parsed_items
 
 
@@ -202,7 +254,24 @@ async def stream_research(req: ResearchCreateRequest, request: Request):
                 else {"matched_slugs": [], "matched_titles": [], "wiki_context": ""}
             )
             att_dicts = [a.model_dump() for a in req.attachments]
-            wiki_context = merge_wiki_and_attachments_context(matched["wiki_context"], att_dicts)
+            # 若导入的长文档已入 Milvus，按当前研究课题语义召回最相关段落（带页码），避免硬截断丢信息
+            milvus_doc_chunks: list[dict] = []
+            indexed_hashes = [a.file_hash for a in req.attachments if a.milvus_indexed and a.file_hash]
+            if indexed_hashes and settings.milvus_uri.strip():
+                try:
+                    milvus_doc_chunks = MilvusVectorService().search_uploaded_chunks(
+                        query=req.topic.strip(),
+                        file_hashes=indexed_hashes,
+                        top_k=6,
+                    )
+                except Exception:
+                    milvus_doc_chunks = []
+
+            wiki_context = merge_wiki_and_attachments_context(
+                matched["wiki_context"],
+                att_dicts,
+                milvus_chunks=milvus_doc_chunks,
+            )
             matched_slugs = matched["matched_slugs"]
             matched_titles = matched["matched_titles"]
             attachment_names = [a.filename for a in req.attachments]

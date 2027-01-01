@@ -332,8 +332,8 @@ export default function App() {
           </nav>
         </div>
 
-        {/* 右侧：MySQL / Dify / LLM 实时状态与快捷 Lint */}
-        <div className="flex items-center gap-2 text-[11px]">
+        {/* 右侧：MySQL / Milvus / Ollama / Dify / LLM 实时状态 */}
+        <div className="flex items-center gap-1.5 text-[11px]">
           <span
             title={health?.database.detail || ''}
             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border ${
@@ -346,13 +346,33 @@ export default function App() {
             MySQL {health?.database.ok ? '已连接' : '未配置'}
           </span>
           <span
+            title={health?.milvus?.detail || ''}
+            className={`px-2 py-0.5 rounded-full border ${
+              health?.milvus?.ok
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-stone-100 border-stone-300 text-stone-600'
+            }`}
+          >
+            Milvus {health?.milvus?.ok ? '就绪' : '离线'}
+          </span>
+          <span
+            title={health?.embedding?.detail || ''}
+            className={`px-2 py-0.5 rounded-full border ${
+              health?.embedding?.ok
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-stone-100 border-stone-300 text-stone-600'
+            }`}
+          >
+            Embedding {health?.embedding?.ok ? 'Ollama' : '离线'}
+          </span>
+          <span
             className={`px-2 py-0.5 rounded-full border ${
               health?.dify.configured
                 ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                 : 'bg-amber-50 border-amber-200 text-amber-800'
             }`}
           >
-            Dify API {health?.dify.configured ? '就绪' : '待填 Key'}
+            Dify {health?.dify.configured ? '就绪' : '待填 Key'}
           </span>
           <span
             className={`px-2 py-0.5 rounded-full border ${
@@ -361,7 +381,7 @@ export default function App() {
                 : 'bg-amber-50 border-amber-200 text-amber-800'
             }`}
           >
-            Wiki LLM {health?.llm.configured ? health.llm.model : '规则模式'}
+            LLM {health?.llm.configured ? health.llm.model : '规则'}
           </span>
         </div>
       </header>

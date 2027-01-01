@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import io
 import re
 import uuid
@@ -37,12 +38,11 @@ def _decode_text_bytes(raw: bytes) -> str:
 def _extract_pdf_text(raw: bytes) -> str:
     reader = PdfReader(io.BytesIO(raw))
     chunks: list[str] = []
-    for idx, page in enumerate(reader.pages[:40]):
+    # 支持最多 120 页 PDF 完整提取供 Milvus 分块向量化，避免硬截断丢失核心章节
+    for idx, page in enumerate(reader.pages[:120]):
         txt = (page.extract_text() or "").strip()
         if txt:
             chunks.append(f"[第 {idx + 1} 页]\n{txt}")
-        if sum(len(c) for c in chunks) >= MAX_EXCERPT_CHARS * 2:
-            break
     return "\n\n".join(chunks)
 
 
@@ -108,6 +108,7 @@ def parse_and_archive_upload(vault: VaultService, filename: str, raw_bytes: byte
 
     rel_path = f"raw/uploads/{stored_name}"
     excerpt = cleaned[:MAX_EXCERPT_CHARS]
+    file_hash = hashlib.sha256(raw_bytes).hexdigest()
     return {
         "id": uid,
         "filename": orig_name,
@@ -117,6 +118,8 @@ def parse_and_archive_upload(vault: VaultService, filename: str, raw_bytes: byte
         "saved_path": rel_path,
         "excerpt": excerpt,
         "preview": excerpt[:180].replace("\n", " "),
+        "file_hash": file_hash,
+        "full_text": cleaned,
     }
 
 
@@ -124,24 +127,39 @@ def merge_wiki_and_attachments_context(
     wiki_context: str,
     attachments: list[dict[str, Any]],
     max_total_chars: int = 5900,
+    milvus_chunks: list[dict[str, Any]] | None = None,
 ) -> str:
-    """将用户导入的本地文件摘录与召回的本地 Wiki 上下文按预算合并，适配 Dify 6000 字符上限。"""
+    """将用户导入文档（优先采用 Milvus 按课题语义召回的段落）与本地 Wiki 上下文按预算合并。"""
     clean_wiki = (wiki_context or "").strip()
+    valid_chunks = [c for c in (milvus_chunks or []) if (c.get("text") or "").strip()]
     valid_atts = [a for a in (attachments or []) if (a.get("excerpt") or "").strip()]
 
-    if not valid_atts:
+    if not valid_chunks and not valid_atts:
         return clean_wiki[:max_total_chars]
 
-    # 有导入本地文件时，优先给本地文件分配最多 4200 字符，其余留给已有 Wiki 上下文
     att_budget = 4200 if clean_wiki else max_total_chars
-    per_file_budget = max(700, att_budget // len(valid_atts))
     att_blocks: list[str] = []
-    for att in valid_atts:
-        fname = str(att.get("filename") or "本地文件")
-        saved = str(att.get("saved_path") or "")
-        body = str(att.get("excerpt") or "").strip()[:per_file_budget]
-        header = f"【用户导入本地参考文件：{fname}" + (f"（已归档：{saved}）" if saved else "") + "】"
-        att_blocks.append(f"{header}\n{body}")
+
+    if valid_chunks:
+        used = 0
+        for ch in valid_chunks:
+            fname = str(ch.get("filename") or "本地文件")
+            page_num = int(ch.get("page_num") or 1)
+            score = float(ch.get("score") or 0.0)
+            piece = str(ch.get("text") or "").strip()[:850]
+            block = f"【本地文件语义召回：{fname} · 第 {page_num} 页（相似度 {score:.2f}）】\n{piece}"
+            if used + len(block) > att_budget and att_blocks:
+                break
+            att_blocks.append(block)
+            used += len(block) + 8
+    else:
+        per_file_budget = max(700, att_budget // len(valid_atts))
+        for att in valid_atts:
+            fname = str(att.get("filename") or "本地文件")
+            saved = str(att.get("saved_path") or "")
+            body = str(att.get("excerpt") or "").strip()[:per_file_budget]
+            header = f"【用户导入本地参考文件：{fname}" + (f"（已归档：{saved}）" if saved else "") + "】"
+            att_blocks.append(f"{header}\n{body}")
 
     att_section = "\n\n---\n\n".join(att_blocks)
     if not clean_wiki:

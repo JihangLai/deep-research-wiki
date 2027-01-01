@@ -20,6 +20,8 @@
   <img src="https://img.shields.io/badge/FastAPI-0.115+-009688?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI" />
   <img src="https://img.shields.io/badge/React-18%20%2B%20Vite-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React" />
   <img src="https://img.shields.io/badge/MySQL-8.0%20ngram-4479A1?style=flat-square&logo=mysql&logoColor=white" alt="MySQL 8.0" />
+  <img src="https://img.shields.io/badge/Milvus-2.4%20向量库-00A1EA?style=flat-square" alt="Milvus 2.4" />
+  <img src="https://img.shields.io/badge/Ollama-本地%20Embedding-111827?style=flat-square" alt="Ollama Embedding" />
   <img src="https://img.shields.io/badge/Dify-v1.21%2B%20DSL-155EEF?style=flat-square" alt="Dify DSL" />
 </p>
 
@@ -60,8 +62,8 @@
 
 ## 🚀 核心功能亮点
 
-- **🧠 研究前两阶段 Wiki 召回**：MySQL 8.0 `FULLTEXT ngram` 全文索引粗排 + 标题/标签/摘要加权精排，研究前自动召回相关知识页注入 `wiki_context`，让 Agent 聚焦增量进展与盲区。
-- **📎 本地参考资料拖拽导入**：支持 `.pdf`、`.docx`、`.md`、`.txt`、`.csv`、`.json` 及常见源码文件（单文件 ≤ 10 MB、单次最多 5 个），自动归档至 `vault/raw/uploads/` 并与 Wiki 上下文按预算融合。
+- **🧠 研究前 MySQL + Milvus RRF 双路混合召回**：融合 **MySQL 8.0 `FULLTEXT ngram`**（精确词法/版本号匹配）与 **Milvus 2.4 + 本机 Ollama Embedding**（跨词语义匹配），经 **RRF（倒数排名融合）** 精准注入 `wiki_context`。
+- **📎 长文档 Milvus 切片与语义选段**：拖拽导入 `.pdf`、`.docx`、`.md`、`.txt`、`.csv`、`.json` 及代码文件（≤ 10 MB），经 MySQL `uploaded_files` SHA-256 去重后按页切分入 Milvus `uploaded_doc_chunks`，发起研究时按课题语义召回最相关段落（带页码），彻底摆脱硬截断。
 - **⚡ 实时 SSE 节点瀑布流与真实中止**：逐节点实时推送 Dify 执行耗时并持久化到 MySQL `research_events`；点击「中止研究」时立即向 Dify `POST /v1/workflows/tasks/{task_id}/stop` 下发中止指令，防止空烧 Token。
 - **🛡️ 确定性离线引用可信度审计**：零额外 Token 核验研报全部外部链接是否来自真实信源池，右栏可视化展示信源数、核验通过率与未证实链接警示。
 - **🔀 Wiki 增量编译 + Diff 审阅写入**：先预演绿增红删的 Unified Diff，确认后在进程级互斥锁保护下原子写入 `/wiki`、重建 `index.md`、追加 `log.md`、自动 `git commit` 并同步 MySQL 索引。
@@ -75,21 +77,19 @@
 ```mermaid
 flowchart LR
   UI["React 18 + Vite 三栏工作台\n(深度研究 / Wiki 知识页 / 双链图谱)"] <-->|"REST + SSE 节点瀑布流 + /stop 中止"| API["FastAPI 后端\n(SQLAlchemy 2.0 + 写锁保护)"]
-  API <--> DB[("MySQL 8.0\n5 张关系表 + ngram 全文索引")]
+  API <--> DB[("MySQL 8.0\n6 张关系表 + ngram 全文索引")]
+  API <--> MV[("Milvus 2.4 Standalone\nWiki 与长文档向量集合")]
+  MV <--> OLL["本机 Ollama Embedding\n(acge_text_embedding 1024维)"]
   API <--> VAULT[("本地 Git/Markdown Vault\n/raw · /wiki · log.md")]
   API -->|"1. 注入 Wiki 上下文 + 本地导入文件"| DIFY["Dify 41 节点工作流\n(DDG + Jina + ArXiv + 离线审计)"]
   DIFY -->|"2. SSE 进度 + 研报 + 审计摘要"| API
   API -->|"3. Compile Diff 预演 / 4. 混合 Lint"| LLM["OpenAI 兼容大模型\n(默认适配小米 MiMo / DeepSeek / OpenAI)"]
 ```
 
-### 「文件即真相 + MySQL 做关系索引」双层存储
+### 「Git 原文 + MySQL 关系/词法 + Milvus 语义向量」三层异构混合存储
 - **本地 Git 仓库（`vault/`）**：纯文本 Markdown 资产（`raw/`、`wiki/`、`wiki/index.md`、`log.md`），可直接用 Obsidian / VS Code 打开，天然具备 Git 版本回溯能力。
-- **MySQL 8.0（`deep_research_wiki`，`utf8mb4`，建表脚本见 [`backend/schema.sql`](backend/schema.sql)）**：
-  - `research_runs`（任务状态机、引用核验指标与耗时统计）
-  - `research_events`（SSE 节点耗时轨迹回放）
-  - `wiki_pages`（元数据、内容哈希与 `ft_wiki_search` `ngram` 全文索引）
-  - `wiki_links`（双向链接有向边与 `is_broken` 断链标记）
-  - `wiki_lint_reports`（历次体检报告与问题清单）
+- **MySQL 8.0（`deep_research_wiki`，`utf8mb4`，建表脚本见 [`backend/schema.sql`](backend/schema.sql)）**：6 张核心表——`research_runs`、`research_events`、`wiki_pages`（含 `ft_wiki_search` `ngram` 索引）、`wiki_links`、`wiki_lint_reports`、`uploaded_files`（SHA-256 文件防重）。
+- **Milvus 2.4 Standalone + 本机 Ollama Embedding（[`docker/milvus/docker-compose.yml`](docker/milvus/docker-compose.yml)）**：2 个向量集合——`wiki_section_chunks`（与 MySQL 组成 RRF 混合召回）与 `uploaded_doc_chunks`（按 `file_hash` 标量过滤实现长 PDF 按页语义选段），零外部 Embedding API 费用。
 
 ---
 
@@ -148,7 +148,7 @@ pnpm dev
 | 验证 / 评测项 | 实测结果 | 复现方式 |
 | :--- | :--- | :--- |
 | **MySQL 8.0 全文索引（`EXPLAIN`）** | `type: fulltext` · `key: ft_wiki_search` · `Ft_hints: sorted` | 云端 MySQL 8.0 实测验证 |
-| **后端单元与接口集成测试** | **4 / 4 通过**（Vault、双链、文件解析、Compile、Lint、Stop） | `cd backend && uv run pytest -v` |
+| **后端单元与接口集成测试** | **5 / 5 通过**（Vault、双链、文件解析、切片、RRF、Compile、Lint、Stop） | `cd backend && uv run pytest -v` |
 | **前端严格类型检查与生产构建** | **0 错误通过**（`tsc -b && vite build`） | `cd frontend && pnpm build` |
 | **10 题 RAG vs LLM Wiki 对比评测** | **LLM Wiki 100.0%（30/30）** vs 分块 BM25 RAG 93.3%（28/30） | `uv run --directory backend python ../eval/benchmark_rag_vs_wiki.py` |
 
@@ -183,7 +183,7 @@ deep-research-wiki/
 - [x] React + FastAPI + MySQL 8.0（`ngram` 全文索引）+ 本地 Git/Markdown LLM Wiki 全栈闭环
 - [x] 新建研究支持本地 PDF / DOCX / Markdown / 代码拖拽导入与 `/raw/uploads` 归档
 - [x] 接入 Dify `/workflows/tasks/{task_id}/stop` 真实中止与 `DOMPurify` XSS 防护
-- [ ] 超长 PDF/DOCX 按研究课题相关性智能选段或 Flash 预摘要注入
+- [x] 接入本机 Docker Milvus 2.4 + 本机 Ollama Embedding，实现长 PDF 按页语义召回与 MySQL+Milvus RRF 混合检索
 - [ ] 研报正文外链行内展示「已核验 / 未证实」可信度徽章
 - [ ] Mermaid 图表引擎动态懒加载（预计首屏 JS 体积降低 65%+）
 - [ ] 基于真实研报语料扩充评测集并接入 LLM-as-a-Judge 忠实度打分

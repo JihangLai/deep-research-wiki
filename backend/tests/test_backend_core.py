@@ -23,6 +23,7 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(app_config.settings, "database_url", f"sqlite:///{db_file.as_posix()}")
     monkeypatch.setattr(app_config.settings, "llm_api_key", "")
     monkeypatch.setattr(app_config.settings, "dify_api_key", "")
+    monkeypatch.setattr(app_config.settings, "milvus_uri", "")
 
     app_db.reconfigure_database(f"sqlite:///{db_file.as_posix()}")
     ok, msg = app_db.ensure_mysql_database_and_tables()
@@ -183,3 +184,37 @@ def test_fastapi_routes_integration(isolated_env: Path):
         finally:
             with research_router._ACTIVE_TASKS_LOCK:
                 research_router._ACTIVE_TASKS.pop("run-stop-001", None)
+
+
+def test_chunking_rrf_and_milvus_context_merge():
+    from app.services.file_parser import merge_wiki_and_attachments_context
+    from app.services.milvus_service import split_uploaded_document, split_wiki_sections
+    from app.services.vault_service import rrf_fuse
+
+    # 验证 RRF 倒数排名融合：两路都排靠前的 slug 应居首位
+    fused = rrf_fuse(["page-a", "page-b", "page-c"], ["page-b", "page-d", "page-a"])
+    assert fused[0] in ("page-a", "page-b")
+    assert set(fused) == {"page-a", "page-b", "page-c", "page-d"}
+
+    # 验证长文档切片保留页码
+    doc_text = "[第 1 页]\n封面与目录说明。\n\n[第 12 页]\n实验数据表明 pgvectorscale 配合 DiskANN 可达 471 QPS。"
+    chunks = split_uploaded_document(doc_text, chunk_size=200)
+    assert len(chunks) == 2
+    assert chunks[0]["page_num"] == 1
+    assert chunks[1]["page_num"] == 12
+    assert "DiskANN" in chunks[1]["text"]
+
+    # 验证 Wiki 章节切分保留章节标题
+    wchunks = split_wiki_sections("vec", "向量数据库选型", "## 核心对比\nQdrant 使用标量量化。\n## 局限性\n内存受限。")
+    assert len(wchunks) >= 2
+    assert any("核心对比" in c["section_title"] for c in wchunks)
+
+    # 验证有 Milvus 语义召回块时优先注入带页码段落
+    merged = merge_wiki_and_attachments_context(
+        "已有 Wiki 背景",
+        [{"filename": "paper.pdf", "excerpt": "封面废话"}],
+        milvus_chunks=[{"filename": "paper.pdf", "page_num": 12, "score": 0.86, "text": "核心实验吞吐量 471 QPS"}],
+    )
+    assert "第 12 页" in merged
+    assert "471 QPS" in merged
+    assert "封面废话" not in merged

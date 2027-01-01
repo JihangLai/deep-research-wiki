@@ -224,8 +224,13 @@ export function ResearchPanel({
                         <FileText className="w-3.5 h-3.5 text-blue-700 shrink-0" />
                         <span className="font-medium text-stone-900 truncate">{att.filename}</span>
                         <span className="text-[11px] text-stone-600 shrink-0">
-                          {formatBytes(att.size_bytes)} · 已提取 {att.char_count} 字
+                          {formatBytes(att.size_bytes)} · {att.char_count} 字
                         </span>
+                        {att.milvus_indexed && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 shrink-0">
+                            {att.dedup_hit ? `Milvus 缓存 ${att.chunk_count} 块` : `Milvus ${att.chunk_count} 块`}
+                          </span>
+                        )}
                       </button>
                       <div className="flex items-center gap-1.5 shrink-0">
                         {!topic.trim() && (
@@ -265,7 +270,13 @@ export function ResearchPanel({
           <div className="px-3 py-2 rounded-lg bg-blue-50/70 border border-blue-200 flex flex-wrap items-center gap-2 text-xs text-blue-900">
             <span className="inline-flex items-center gap-1 font-medium">
               <BookMarked className="w-3.5 h-3.5 text-blue-700" />
-              研究前将自动注入 {previewLookup.matched_slugs.length} 篇已有 Wiki 上下文：
+              研究前将自动注入 {previewLookup.matched_slugs.length} 篇已有 Wiki（
+              {previewLookup.retrieval_mode === 'hybrid_rrf'
+                ? 'MySQL + Milvus RRF 融合'
+                : previewLookup.retrieval_mode === 'milvus_only'
+                ? 'Milvus 语义召回'
+                : 'MySQL 词法召回'}
+              ）：
             </span>
             {previewLookup.matched_slugs.map((slug, i) => (
               <button

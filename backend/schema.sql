@@ -96,3 +96,17 @@ CREATE TABLE IF NOT EXISTS `wiki_lint_reports` (
   PRIMARY KEY (`id`),
   INDEX `idx_lint_created` (`created_at` DESC)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `uploaded_files` (
+  `file_hash` VARCHAR(64) NOT NULL,
+  `filename` VARCHAR(255) NOT NULL,
+  `ext` VARCHAR(24) NOT NULL,
+  `size_bytes` INT NOT NULL DEFAULT 0,
+  `char_count` INT NOT NULL DEFAULT 0,
+  `saved_path` VARCHAR(500) NOT NULL,
+  `chunk_count` INT NOT NULL DEFAULT 0,
+  `milvus_indexed` TINYINT(1) NOT NULL DEFAULT 0,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`file_hash`),
+  INDEX `idx_uploaded_created` (`created_at` DESC)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -1,6 +1,8 @@
 export interface HealthStatus {
   status: string;
   database: { ok: boolean; target: string; detail: string };
+  milvus?: { ok: boolean; uri: string; detail: string };
+  embedding?: { ok: boolean; base_url: string; model: string; dim: number; detail: string };
   dify: { configured: boolean; base_url: string };
   llm: { configured: boolean; base_url: string; model: string };
   vault_dir: string;
@@ -15,6 +17,10 @@ export interface UploadedAttachment {
   saved_path: string;
   excerpt: string;
   preview: string;
+  file_hash?: string;
+  chunk_count?: number;
+  milvus_indexed?: boolean;
+  dedup_hit?: boolean;
 }
 
 export interface ResearchEventItem {
@@ -82,6 +88,7 @@ export interface WikiContextLookup {
   matched_slugs: string[];
   matched_titles: string[];
   wiki_context: string;
+  retrieval_mode?: string;
 }
 
 export interface CompilePageDiff {

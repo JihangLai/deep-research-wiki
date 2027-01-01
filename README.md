@@ -20,6 +20,8 @@
   <img src="https://img.shields.io/badge/FastAPI-0.115+-009688?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI" />
   <img src="https://img.shields.io/badge/React-18%20%2B%20Vite-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React" />
   <img src="https://img.shields.io/badge/MySQL-8.0%20ngram-4479A1?style=flat-square&logo=mysql&logoColor=white" alt="MySQL 8.0" />
+  <img src="https://img.shields.io/badge/Milvus-2.4%20Vector-00A1EA?style=flat-square" alt="Milvus 2.4" />
+  <img src="https://img.shields.io/badge/Ollama-Local%20Embedding-111827?style=flat-square" alt="Ollama Embedding" />
   <img src="https://img.shields.io/badge/Dify-v1.21%2B%20DSL-155EEF?style=flat-square" alt="Dify DSL" />
 </p>
 
@@ -60,8 +62,8 @@
 
 ## 🚀 Key Features
 
-- **🧠 Pre-Research Context Injection**: Two-stage retrieval — MySQL 8.0 `FULLTEXT ngram` coarse ranking + title/tag/summary weighted reranking — automatically injects relevant Wiki pages into the Dify planner and writer.
-- **📎 Local Document Ingestion**: Drag-and-drop `.pdf`, `.docx`, `.md`, `.txt`, `.csv`, `.json`, and source code files (up to 5 files, ≤ 10 MB each), archived in `vault/raw/uploads/` and fused into research context.
+- **🧠 Hybrid RRF Pre-Research Retrieval**: Combines **MySQL 8.0 `FULLTEXT ngram`** (exact lexical matching) and **Milvus 2.4 + local Ollama Embedding** (semantic matching) via **Reciprocal Rank Fusion (RRF)** to inject relevant Wiki pages into the Dify planner and writer.
+- **📎 Long-Document Vector Ingestion**: Drag-and-drop `.pdf`, `.docx`, `.md`, `.txt`, `.csv`, `.json`, and code files (up to 5 files, ≤ 10 MB each); SHA-256 deduplicated in MySQL `uploaded_files`, chunked with page numbers into Milvus `uploaded_doc_chunks`, and semantically retrieved per research topic.
 - **⚡ Real-Time SSE Waterfall & True Cancellation**: Streams every Dify node execution step to the UI and persists traces to MySQL `research_events`; clicking **Abort** invokes Dify `POST /v1/workflows/tasks/{task_id}/stop` to stop burning tokens immediately.
 - **🛡️ Offline Deterministic Citation Audit**: Verifies every external URL in the generated report against the ground-truth retrieved URL pool (0 extra LLM tokens) and renders trust scorecards in the right inspector.
 - **🔀 Compile-to-Wiki with Git Unified Diff**: Generates incremental page updates/creations, previews colored Unified Diffs before writing, updates `wiki/index.md` & `log.md`, runs `git commit`, and syncs MySQL under a reentrant write lock.
@@ -75,17 +77,19 @@
 ```mermaid
 flowchart LR
   UI["React 18 + Vite 3-Pane Workbench\n(Research / Wiki / SVG Graph)"] <-->|"REST + SSE Waterfall + /stop"| API["FastAPI Backend\n(SQLAlchemy 2.0 + Write Lock)"]
-  API <--> DB[("MySQL 8.0\n5 Tables + ngram FULLTEXT")]
+  API <--> DB[("MySQL 8.0\n6 Tables + ngram FULLTEXT")]
+  API <--> MV[("Milvus 2.4 Standalone\nWiki & Uploaded Doc Vectors")]
+  MV <--> OLL["Local Ollama Embedding\n(acge_text_embedding 1024d)"]
   API <--> VAULT[("Local Git/Markdown Vault\n/raw · /wiki · log.md")]
   API -->|"1. Inject wiki_context + uploaded docs"| DIFY["Dify 41-Node Workflow\n(DDG + Jina + ArXiv + Audit)"]
   DIFY -->|"2. Streaming Nodes + Verified Report"| API
   API -->|"3. Diff Compile & 4. Hybrid Lint"| LLM["OpenAI-Compatible LLM\n(Xiaomi MiMo / DeepSeek / OpenAI)"]
 ```
 
-### Hybrid Storage Design ("Files as Source of Truth + MySQL for Indexing & State")
-- **Local Git Repository (`vault/`)**: Pure Markdown files (`raw/`, `wiki/`, `wiki/index.md`, `log.md`) — portable, readable in Obsidian/VS Code, and fully versioned by Git.
-- **MySQL 8.0 (`deep_research_wiki`, `utf8mb4`)**: 5 normalized tables defined in [`backend/schema.sql`](backend/schema.sql):
-  - `research_runs` · `research_events` · `wiki_pages` (with `ft_wiki_search` `ngram` index) · `wiki_links` · `wiki_lint_reports`.
+### 3-Tier Heterogeneous Storage ("Git Truth + MySQL State + Milvus Semantics")
+- **Local Git Repository (`vault/`)**: Pure Markdown files (`raw/`, `wiki/`, `wiki/index.md`, `log.md`) — portable, readable in Obsidian/VS Code, and versioned by Git.
+- **MySQL 8.0 (`deep_research_wiki`, `utf8mb4`)**: 6 normalized tables in [`backend/schema.sql`](backend/schema.sql) — `research_runs`, `research_events`, `wiki_pages` (`ft_wiki_search` `ngram` index), `wiki_links`, `wiki_lint_reports`, and `uploaded_files` (SHA-256 deduplication).
+- **Milvus 2.4 Standalone + Local Ollama Embedding ([`docker/milvus/docker-compose.yml`](docker/milvus/docker-compose.yml))**: 2 vector collections (`wiki_section_chunks` for RRF hybrid recall & `uploaded_doc_chunks` for long-PDF semantic selection with `file_hash` scalar filtering), powered by local zero-cost Ollama embeddings.
 
 ---
 
@@ -144,7 +148,7 @@ Open **http://localhost:5173** and check the top-right status pills (`MySQL`, `D
 | Check / Benchmark | Result | How to Reproduce |
 | :--- | :--- | :--- |
 | **MySQL 8.0 Full-Text Index (`EXPLAIN`)** | `type: fulltext`, `key: ft_wiki_search`, `Ft_hints: sorted` | Live `EXPLAIN` on `wiki_pages` |
-| **Backend Unit & API Integration Tests** | **4 / 4 passed** (Vault, Wikilinks, File Upload, Compile Diff, Lint, Stop) | `cd backend && uv run pytest -v` |
+| **Backend Unit & API Integration Tests** | **5 / 5 passed** (Vault, Wikilinks, File Upload, Chunking, RRF, Compile, Lint, Stop) | `cd backend && uv run pytest -v` |
 | **Frontend Strict TypeScript + Build** | **0 errors** (`tsc -b && vite build`) | `cd frontend && pnpm build` |
 | **10-Case RAG vs LLM Wiki Retrieval Eval** | **LLM Wiki 100.0% (30/30)** vs BM25 Chunk RAG 93.3% (28/30) | `uv run --directory backend python ../eval/benchmark_rag_vs_wiki.py` |
 
@@ -179,7 +183,7 @@ deep-research-wiki/
 - [x] Full-stack React + FastAPI + MySQL 8.0 (`ngram` index) + Git/Markdown LLM Wiki
 - [x] Drag-and-drop local document import (PDF / DOCX / Markdown / Code) archived to `/raw/uploads`
 - [x] True mid-flight cancellation via Dify `/workflows/tasks/{task_id}/stop` & `DOMPurify` XSS defense
-- [ ] Topic-aware paragraph chunking & Flash pre-summarization for long 30+ page PDFs
+- [x] Milvus 2.4 Standalone + local Ollama Embedding for long-PDF semantic chunk retrieval & MySQL+Milvus RRF hybrid recall
 - [ ] Inline verified/unverified URL badges directly inside rendered Markdown reports
 - [ ] Dynamic lazy-loading for Mermaid diagrams to cut initial frontend bundle size by >65%
 - [ ] Large-scale real-report benchmark suite with LLM-as-a-Judge faithfulness scoring

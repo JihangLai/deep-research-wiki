@@ -12,6 +12,10 @@ class UploadedAttachment(BaseModel):
     saved_path: str
     excerpt: str
     preview: str
+    file_hash: str = ""
+    chunk_count: int = 0
+    milvus_indexed: bool = False
+    dedup_hit: bool = False
 
 
 class ResearchCreateRequest(BaseModel):
@@ -96,6 +100,7 @@ class WikiContextLookupResponse(BaseModel):
     matched_slugs: list[str]
     matched_titles: list[str]
     wiki_context: str
+    retrieval_mode: str = "mysql_only"
 
 
 class CompilePreviewRequest(BaseModel):

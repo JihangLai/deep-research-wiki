@@ -7,6 +7,7 @@
 
 # 本地知识库数据与本地测试数据库
 vault/
+docker/milvus/volumes/
 *.db
 *.sqlite
 *.sqlite3
