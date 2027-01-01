@@ -218,3 +218,12 @@ def test_chunking_rrf_and_milvus_context_merge():
     assert "第 12 页" in merged
     assert "471 QPS" in merged
     assert "封面废话" not in merged
+
+    # 验证 JSON 字符串内嵌 ```mermaid 代码块时不会被错误截断
+    from app.services.llm_client import strip_thinking_and_extract_json
+
+    nested = '```json\n{"log_entry": "更新", "pages": [{"slug": "a", "content": "图:\\n```mermaid\\ngraph TD;A-->B;\\n```\\n完"}]}\n```'
+    parsed = strip_thinking_and_extract_json(nested)
+    assert parsed.get("log_entry") == "更新"
+    assert len(parsed.get("pages") or []) == 1
+    assert "mermaid" in parsed["pages"][0]["content"]
