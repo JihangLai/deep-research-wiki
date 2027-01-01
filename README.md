@@ -1,97 +1,191 @@
-# DeepResearch Wiki — 深度研究 Agent + LLM Wiki 全栈知识库平台
+<div align="center">
 
-面向持续技术研究与个人知识复利的全栈 AI 应用：将 **Dify 41 节点多源深度研究工作流**（中英文交叉规划 + DuckDuckGo/Jina/ArXiv 并行检索 + 深度缺口补查 + 离线确定性 URL 审计）与 **入库编译式 Git/Markdown LLM Wiki** 融为一体，采用 **React + Vite + Tailwind + FastAPI + MySQL 8.0** 双层混合存储架构。
+<img src="docs/assets/hero-banner.svg" alt="DeepResearch Wiki Banner" width="100%" />
+
+<br />
+
+<h3>
+  <strong>English</strong> &nbsp;|&nbsp; <a href="README_ZH.md">简体中文</a>
+</h3>
+
+<p>
+  <strong>Turn ephemeral web research into a compounding, version-controlled, citation-verified personal knowledge base.</strong>
+</p>
+
+<p>
+  <a href="https://github.com/JihangLai/deep-research-wiki/stargazers"><img src="https://img.shields.io/github/stars/JihangLai/deep-research-wiki?style=flat-square&color=1E40AF" alt="Stars" /></a>
+  <a href="https://github.com/JihangLai/deep-research-wiki/releases"><img src="https://img.shields.io/github/v/tag/JihangLai/deep-research-wiki?label=version&style=flat-square&color=047857" alt="Version" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="License" /></a>
+  <img src="https://img.shields.io/badge/Python-3.11+-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python" />
+  <img src="https://img.shields.io/badge/FastAPI-0.115+-009688?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI" />
+  <img src="https://img.shields.io/badge/React-18%20%2B%20Vite-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React" />
+  <img src="https://img.shields.io/badge/MySQL-8.0%20ngram-4479A1?style=flat-square&logo=mysql&logoColor=white" alt="MySQL 8.0" />
+  <img src="https://img.shields.io/badge/Dify-v1.21%2B%20DSL-155EEF?style=flat-square" alt="Dify DSL" />
+</p>
+
+<p>
+  <a href="#-why-deepresearch-wiki">Why It Matters</a> ·
+  <a href="#-system-architecture">Architecture</a> ·
+  <a href="#-quick-start">Quick Start</a> ·
+  <a href="dify/README.md">Dify 41-Node DSL</a> ·
+  <a href="#-benchmarks--verification">Benchmarks</a> ·
+  <a href="#-roadmap">Roadmap</a>
+</p>
+
+</div>
 
 ---
 
-## 一、核心架构与四步闭环
+## ✨ What Is DeepResearch Wiki?
+
+**DeepResearch Wiki** is an open-source full-stack AI research workstation that combines:
+
+1. **A 41-Node Autonomous Deep Research Workflow (Dify)** — cross-lingual query planning, parallel multi-source retrieval (DuckDuckGo + Jina Reader + optional ArXiv), deep-mode gap analysis & follow-up search, tiered Flash/Pro model routing, and **zero-token deterministic offline URL citation auditing**.
+2. **A Karpathy-Style Compounding LLM Wiki (Git/Markdown + MySQL 8.0)** — instead of discarding research reports after one chat, every report is archived in `/raw`, incrementally compiled into interconnected `/wiki` concept pages with `[[wikilinks]]` after human **Unified Diff review**, versioned via Git commits, indexed in MySQL 8.0 (`FULLTEXT ngram`), and continuously audited by a **Hybrid Rule + LLM Linter**.
+
+---
+
+## 🔥 Why DeepResearch Wiki?
+
+| Dimension | Traditional Chunk RAG | One-Off Deep Research Agent | **DeepResearch Wiki** |
+| :--- | :---: | :---: | :---: |
+| **Knowledge Compounding** | Static chunks re-retrieved per query | Reports lost in chat history | **Incremental `/wiki` compilation + `[[wikilinks]]` graph** |
+| **Pre-Research Context** | No live web synthesis | Re-researches known basics every run | **Auto-injects relevant Wiki pages + local PDF/DOCX uploads** |
+| **Citation Hallucination Defense** | Relies purely on prompt compliance | Often fabricates or mutates URLs | **Offline Python whitelist URL audit (strips code blocks & `utm_*`)** |
+| **Version Control & Transparency** | Opaque vector DB mutations | No diff or audit trail | **Human-in-the-loop Unified Diff + automatic Git commits** |
+| **Cross-Time Conflict Detection** | Returns conflicting old & new chunks | None | **Hybrid Lint detects broken links, stale claims & contradictions** |
+| **Cost & Stream Control** | Single-model calls | Hard to cancel mid-flight | **Flash/Pro model tiering + real Dify `/stop` cancellation** |
+
+---
+
+## 🚀 Key Features
+
+- **🧠 Pre-Research Context Injection**: Two-stage retrieval — MySQL 8.0 `FULLTEXT ngram` coarse ranking + title/tag/summary weighted reranking — automatically injects relevant Wiki pages into the Dify planner and writer.
+- **📎 Local Document Ingestion**: Drag-and-drop `.pdf`, `.docx`, `.md`, `.txt`, `.csv`, `.json`, and source code files (up to 5 files, ≤ 10 MB each), archived in `vault/raw/uploads/` and fused into research context.
+- **⚡ Real-Time SSE Waterfall & True Cancellation**: Streams every Dify node execution step to the UI and persists traces to MySQL `research_events`; clicking **Abort** invokes Dify `POST /v1/workflows/tasks/{task_id}/stop` to stop burning tokens immediately.
+- **🛡️ Offline Deterministic Citation Audit**: Verifies every external URL in the generated report against the ground-truth retrieved URL pool (0 extra LLM tokens) and renders trust scorecards in the right inspector.
+- **🔀 Compile-to-Wiki with Git Unified Diff**: Generates incremental page updates/creations, previews colored Unified Diffs before writing, updates `wiki/index.md` & `log.md`, runs `git commit`, and syncs MySQL under a reentrant write lock.
+- **🩺 Hybrid Wiki Linter & Graph View**: Combines deterministic rules (broken `[[links]]`, orphan pages, stale dates) with LLM semantic inspection (contradictions & knowledge gaps) — one click turns any gap into a new research task.
+- **🔒 Production-Minded Security**: `DOMPurify` HTML sanitization against indirect prompt-injection Markdown XSS, upload extension whitelisting, path traversal guards, and explicit LLM fallback diagnostics.
+
+---
+
+## 🏗️ System Architecture
 
 ```mermaid
 flowchart LR
-  UI["React + Vite 三栏工作台"] <-->|"REST + SSE 流式节点瀑布流 + /stop 中止"| API["FastAPI 后端"]
-  API <--> DB[("MySQL 8.0\n5 张关系/ngram 全文索引表")]
-  API <--> VAULT[("本地 Git/Markdown Vault\n/raw · /wiki · log.md")]
-  API -->|"1. 研究前注入 Wiki + 本地文件上下文"| DIFY["Dify 深度研究工作流\n(41 节点 / 模型成本分层)"]
-  DIFY -->|"2. SSE 进度 + 研报 + 离线 URL 审计"| API
-  API -->|"3. Compile 预演 Git Diff / 4. Lint 巡检"| LLM["OpenAI 兼容大模型\n(默认适配小米 MiMo)"]
+  UI["React 18 + Vite 3-Pane Workbench\n(Research / Wiki / SVG Graph)"] <-->|"REST + SSE Waterfall + /stop"| API["FastAPI Backend\n(SQLAlchemy 2.0 + Write Lock)"]
+  API <--> DB[("MySQL 8.0\n5 Tables + ngram FULLTEXT")]
+  API <--> VAULT[("Local Git/Markdown Vault\n/raw · /wiki · log.md")]
+  API -->|"1. Inject wiki_context + uploaded docs"| DIFY["Dify 41-Node Workflow\n(DDG + Jina + ArXiv + Audit)"]
+  DIFY -->|"2. Streaming Nodes + Verified Report"| API
+  API -->|"3. Diff Compile & 4. Hybrid Lint"| LLM["OpenAI-Compatible LLM\n(Xiaomi MiMo / DeepSeek / OpenAI)"]
 ```
 
-1. **研究前（Wiki 两阶段召回 + 本地参考文件导入）**：输入课题时，后端通过 MySQL 8.0 `FULLTEXT ngram` 全文索引粗排 + 标题/标签/摘要加权精排召回相关 Wiki 页面，并支持拖拽导入本地 `.pdf` / `.docx` / `.md` / `.txt` / `.csv` / 代码文件（归档至 `vault/raw/uploads/`），按预算合并注入 Dify `wiki_context`。
-2. **研究中（Dify SSE 代理 + 真实 `/stop` 中止 + 离线引用审计）**：后端流式转发 Dify 节点耗时轨迹并持久化到 MySQL `research_events`；支持点击「中止研究」向 Dify `/workflows/tasks/{task_id}/stop` 发送真实停止指令防空烧 Token；研报完成后自动解析离线引用核验率并归档至 `vault/raw/`。
-3. **研究后（Compile Diff 预演 + 原子写入 + Git Commit）**：一键生成增量编译方案，在前端右栏逐文件审阅标准 Unified Diff；确认后受进程级互斥锁保护原子写入 `/wiki`、刷新 `index.md`、追加 `log.md`、自动 `git commit` 并同步 MySQL 索引。
-4. **定期体检（Hybrid Lint）**：确定性规则层扫描全库断链与孤岛页 + LLM 语义层识别跨页观点冲突、过期结论与知识盲区（模型不可用时显式透出降级原因）；发现的知识盲区可一键回填研究台形成自进化闭环。
+### Hybrid Storage Design ("Files as Source of Truth + MySQL for Indexing & State")
+- **Local Git Repository (`vault/`)**: Pure Markdown files (`raw/`, `wiki/`, `wiki/index.md`, `log.md`) — portable, readable in Obsidian/VS Code, and fully versioned by Git.
+- **MySQL 8.0 (`deep_research_wiki`, `utf8mb4`)**: 5 normalized tables defined in [`backend/schema.sql`](backend/schema.sql):
+  - `research_runs` · `research_events` · `wiki_pages` (with `ft_wiki_search` `ngram` index) · `wiki_links` · `wiki_lint_reports`.
 
 ---
 
-## 二、安全与存储设计
+## 📦 Quick Start
 
-- **双层混合存储**：
-  - **本地 Git 仓库（`vault/`）**：承载纯文本 Markdown 知识资产（`raw/`、`wiki/`、`log.md`），天然支持 Git 版本回溯、Diff 审阅与零厂商锁定；
-  - **MySQL 8.0（`deep_research_wiki`，`utf8mb4`，详见 `backend/schema.sql`）**：`research_runs`、`research_events`、`wiki_pages`（含 `ft_wiki_search` `ngram` 全文索引）、`wiki_links`、`wiki_lint_reports`。
-- **关键工程防护**：
-  - 前端研报与 Wiki 渲染接入 `DOMPurify` 清洗，抵御公网爬取内容携带的 Markdown XSS；
-  - 文件上传校验扩展名白名单、10 MB 大小上限与路径穿越防护；
-  - Vault 写入、Git 提交与 MySQL 双链同步统一受可重入互斥锁保护。
+### Step 1: Import & Publish the 41-Node Dify Workflow (3 min)
+This repository ships a **sanitized, ready-to-import Dify Workflow blueprint** at [`dify/deep-research-agent.dsl.yml`](dify/deep-research-agent.dsl.yml) (no author secrets included).
+
+1. In your own Dify instance (`v1.21+`), install 3 free official plugins from the Marketplace: `langgenius/duckduckgo`, `langgenius/jina_tool` (activate with empty API key `""`), and `langgenius/arxiv`.
+2. Configure any LLM provider (Xiaomi MiMo, DeepSeek, OpenAI, Gemini, etc.) and **set a workspace Default LLM** (required by `arxiv_search`).
+3. Go to **Studio → Import DSL File** and upload `dify/deep-research-agent.dsl.yml`. Swap the 5 LLM nodes to your model if not using MiMo.
+4. Click **Publish**, then open **API Access** to generate your `DIFY_API_KEY`.
+
+> Full 41-node architecture, node table, and Input/Output API contract: see [`dify/README.md`](dify/README.md).
+
+### Step 2: Configure Environment Variables
+```bash
+git clone https://github.com/JihangLai/deep-research-wiki.git
+cd deep-research-wiki
+cp .env.example .env
+```
+Fill in your local/cloud credentials in `.env` (`.env` is gitignored):
+- `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD` — tables & `ngram` fulltext index are auto-created on first boot.
+- `DIFY_BASE_URL`, `DIFY_API_KEY` — from Step 1.
+- `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` — any OpenAI-compatible endpoint for Wiki Compile & Lint (if omitted, gracefully falls back to deterministic rule mode with explicit UI notice).
+
+### Step 3: Launch Frontend & Backend
+```powershell
+# Windows one-click launcher (starts Backend :8000 + Frontend :5173)
+.\start-dev.ps1
+```
+
+<details>
+<summary><strong>Manual start commands (macOS / Linux / Windows)</strong></summary>
+
+```bash
+# Terminal 1: FastAPI Backend (http://127.0.0.1:8000)
+cd backend
+uv sync --extra dev
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+
+# Terminal 2: React + Vite Frontend (http://localhost:5173)
+cd frontend
+pnpm install
+pnpm dev
+```
+
+</details>
+
+Open **http://localhost:5173** and check the top-right status pills (`MySQL`, `Dify API`, `Wiki LLM`).
 
 ---
 
-## 三、项目目录结构
+## 📊 Benchmarks & Verification
+
+| Check / Benchmark | Result | How to Reproduce |
+| :--- | :--- | :--- |
+| **MySQL 8.0 Full-Text Index (`EXPLAIN`)** | `type: fulltext`, `key: ft_wiki_search`, `Ft_hints: sorted` | Live `EXPLAIN` on `wiki_pages` |
+| **Backend Unit & API Integration Tests** | **4 / 4 passed** (Vault, Wikilinks, File Upload, Compile Diff, Lint, Stop) | `cd backend && uv run pytest -v` |
+| **Frontend Strict TypeScript + Build** | **0 errors** (`tsc -b && vite build`) | `cd frontend && pnpm build` |
+| **10-Case RAG vs LLM Wiki Retrieval Eval** | **LLM Wiki 100.0% (30/30)** vs BM25 Chunk RAG 93.3% (28/30) | `uv run --directory backend python ../eval/benchmark_rag_vs_wiki.py` |
+
+<details>
+<summary><strong>Project Directory Structure</strong></summary>
 
 ```text
 deep-research-wiki/
-├── dify/                        # Dify 41 节点工作流配置框架与可一键导入的脱敏 DSL
+├── dify/                           # Sanitized 41-node Dify Workflow DSL & setup blueprint
 │   ├── deep-research-agent.dsl.yml
-│   └── README.md                # 详细架构图、插件/模型配置与前后端接口契约
-├── backend/                     # FastAPI + SQLAlchemy 2.0 + MySQL 8.0 + 本地 Git Vault
-│   ├── schema.sql               # MySQL 8.0 5 表建库建表脚本（utf8mb4 + ngram 全文索引）
-│   ├── app/                     # 路由（SSE 代理/文件解析/Wiki CRUD）与核心服务层
-│   └── tests/                   # 后端核心单元与路由集成测试
-├── frontend/                    # React + Vite + TypeScript + Tailwind CSS 三栏工作台
-├── eval/                        # 10 题传统分块 RAG vs LLM Wiki 对比评测脚本
-├── .env.example                 # 环境变量模板
-└── start-dev.ps1                # Windows 一键并行启动前后端脚本
+│   └── README.md
+├── backend/                        # FastAPI + SQLAlchemy 2.0 + MySQL 8.0 + Git Vault
+│   ├── schema.sql                  # Standalone MySQL 8.0 DDL (utf8mb4 + ngram FULLTEXT)
+│   ├── app/
+│   │   ├── routers/                # SSE research proxy, /stop, file upload, Wiki CRUD, Lint
+│   │   └── services/               # Vault + Git, Dify client, file parser, compiler, linter
+│   └── tests/                      # Automated pytest suite
+├── frontend/                       # React 18 + Vite + Tailwind CSS v4 3-pane workbench
+├── eval/                           # Reproducible RAG vs LLM Wiki retrieval benchmark
+├── docs/assets/                    # Vector banner & documentation assets
+├── .env.example
+└── start-dev.ps1
 ```
+
+</details>
 
 ---
 
-## 四、本地快速启动
+## 🗺️ Roadmap
 
-### 1. 在你的 Dify 中一键导入并发布工作流
-本仓库不公开作者本机 Dify 密钥，而是提供了**已脱敏、可一键复现的完整 41 节点工作流蓝图** [`dify/deep-research-agent.dsl.yml`](dify/deep-research-agent.dsl.yml)。
-1. 在你自己的 Dify（本地 Docker 或云端版）中安装 3 个官方免 Key 插件（`duckduckgo`、`jina_tool`、`arxiv`）并配置任意大模型供应商与系统默认 LLM；
-2. 进入 Dify 工作室 → **「导入 DSL 文件」** → 选择 `dify/deep-research-agent.dsl.yml`（按需切换为自己的模型）；
-3. 点击 **「发布」**，并在左侧 **「访问 API」** 创建自己的 `DIFY_API_KEY`。
-
-> 完整 41 节点架构说明、模型替换清单、ArXiv 默认模型踩坑提醒及输入/输出契约详见：[`dify/README.md`](dify/README.md)。
-
-### 2. 准备 `.env` 配置
-将项目根目录 `.env.example` 复制为 `.env`，填入 3 项凭据（`.env` 已在 `.gitignore` 中忽略，切勿提交）：
-- `MYSQL_HOST` / `MYSQL_PORT` / `MYSQL_USER` / `MYSQL_PASSWORD`：本地或远程 MySQL 8.0 连接信息（后端启动时会自动建库建表并同步初始 Wiki 页面）；
-- `DIFY_BASE_URL` / `DIFY_API_KEY`：上一步你在自己 Dify 中发布的 Service API 地址与密钥；
-- `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`：OpenAI 兼容接口密钥（留空时 Compile 与 Lint 会显式降级为确定性规则模式）。
-
-### 3. 启动前后端
-```powershell
-# Windows 一键并行启动（自动拉起后端 8000 与前端 5173）
-.\start-dev.ps1
-
-# 或手动分别启动
-cd backend && uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
-cd frontend && pnpm dev
-```
-启动后访问：**http://localhost:5173**（后端健康检查：`http://127.0.0.1:8000/api/health`）。
+- [x] 41-node Dify Deep Research Workflow with tiered models & offline URL citation audit
+- [x] Full-stack React + FastAPI + MySQL 8.0 (`ngram` index) + Git/Markdown LLM Wiki
+- [x] Drag-and-drop local document import (PDF / DOCX / Markdown / Code) archived to `/raw/uploads`
+- [x] True mid-flight cancellation via Dify `/workflows/tasks/{task_id}/stop` & `DOMPurify` XSS defense
+- [ ] Topic-aware paragraph chunking & Flash pre-summarization for long 30+ page PDFs
+- [ ] Inline verified/unverified URL badges directly inside rendered Markdown reports
+- [ ] Dynamic lazy-loading for Mermaid diagrams to cut initial frontend bundle size by >65%
+- [ ] Large-scale real-report benchmark suite with LLM-as-a-Judge faithfulness scoring
 
 ---
 
-## 五、测试与对比评测
+## 📄 License
 
-```powershell
-# 1. 后端核心单测与接口集成测试
-cd backend && uv run pytest -v
-
-# 2. 前端 TypeScript 类型检查与生产构建
-cd frontend && pnpm build
-
-# 3. 10 题传统分块 RAG vs LLM Wiki 检索对比评测
-uv run --directory backend python ../eval/benchmark_rag_vs_wiki.py
-```
+Released under the [MIT License](LICENSE). Contributions, issues, and feature suggestions are warmly welcome!
