@@ -1,0 +1,2436 @@
+app:
+  description: 个人深度研究 Agent（精简增强版 GPT Researcher）：中英文交叉检索、Jina 正文抓取、ArXiv 论文补查、深度缺口追问与确定性引用 URL 审计。
+  icon: None
+  icon_background: null
+  icon_type: emoji
+  mode: workflow
+  name: 个人深度研究 Agent
+  use_icon_as_answer_icon: false
+dependencies:
+- current_identifier: null
+  type: marketplace
+  value:
+    marketplace_plugin_unique_identifier: langgenius/jina_tool:0.0.16@3652f2f437ac75350f1e71d9bdb083d5fa9e4cf9f9523c9e8bc452755496096e
+    version: null
+- current_identifier: null
+  type: marketplace
+  value:
+    marketplace_plugin_unique_identifier: langgenius/duckduckgo:0.0.16@73871aebe9160610f712587cc61460379b387553d79f2875770586818c1a4d33
+    version: null
+- current_identifier: null
+  type: marketplace
+  value:
+    marketplace_plugin_unique_identifier: langgenius/arxiv:0.0.12@442acc69d6f647af03ba52f71de2382547249953c3343a0531c9645344052ca7
+    version: null
+- current_identifier: null
+  type: marketplace
+  value:
+    marketplace_plugin_unique_identifier: langgenius/mimo:0.0.14@f7109b65ba63562e5b3fb1fdb6bfee0bac7096c90a3805c73c4eeb3d31d3eb07
+    version: null
+kind: app
+site:
+  chat_color_theme: null
+  chat_color_theme_inverted: false
+  copyright: null
+  custom_disclaimer: ''
+  default_language: zh-Hans
+  description: null
+  icon: null
+  icon_background: null
+  icon_type: emoji
+  input_placeholder: null
+  privacy_policy: null
+  show_workflow_steps: true
+  title: 个人深度研究 Agent
+  use_icon_as_answer_icon: false
+version: 0.7.0
+workflow:
+  conversation_variables: []
+  environment_variables: []
+  features:
+    file_upload: {}
+    retriever_resource:
+      enabled: true
+    sensitive_word_avoidance:
+      enabled: false
+    text_to_speech:
+      enabled: false
+      language: ''
+      voice: ''
+  graph:
+    nodes:
+    - id: start
+      type: custom
+      position:
+        x: 80
+        y: 280
+      positionAbsolute:
+        x: 80
+        y: 280
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: start
+        title: 开始
+        desc: 输入研究主题、深度模式与学术检索选项
+        version: '1'
+        variables:
+        - variable: topic
+          label: 研究主题
+          description: 你希望深入研究的问题、技术选型或行业课题
+          type: text-input
+          required: true
+          max_length: 500
+          default: ''
+        - variable: mode
+          label: 研究模式（fast 快速 / deep 深度）
+          description: fast：单轮并行快速出稿；deep：自动识别缺口并补查一轮
+          type: select
+          required: true
+          options:
+          - fast
+          - deep
+          default: fast
+        - variable: include_arxiv
+          label: 是否补查 ArXiv 学术论文
+          description: 开启后将同步检索 ArXiv 最新论文并融入证据池
+          type: select
+          required: true
+          options:
+          - 'false'
+          - 'true'
+          default: 'false'
+        - variable: extra_requirements
+          label: 补充要求（可选）
+          description: 可选：指定关注维度、目标读者或特殊输出偏好
+          type: paragraph
+          required: false
+          max_length: 1000
+          default: ''
+        - variable: wiki_context
+          label: 已有 Wiki 知识上下文（可选）
+          description: 可选：由本地 LLM Wiki 召回的相关已有知识，用于聚焦增量研究与观点演进标注
+          type: paragraph
+          required: false
+          max_length: 6000
+          default: ''
+    - id: validate_input
+      type: custom
+      position:
+        x: 380
+        y: 280
+      positionAbsolute:
+        x: 380
+        y: 280
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: code
+        title: 输入校验
+        desc: 校验研究主题有效性、规范化 Wiki 上下文并确定检索子问题数量
+        version: '1'
+        code_language: python3
+        code: "def main(topic: str, mode: str, extra_requirements: str, wiki_context: str) -> dict:\n    clean = (topic or\
+          \ \"\").strip()\n    is_valid = \"true\" if len(clean) >= 2 else \"false\"\n    m = (mode or \"fast\").strip().lower()\n\
+          \    q_count = 4 if m == \"deep\" else 3\n    extra = (extra_requirements or \"\").strip()\n    if not extra:\n\
+          \        extra = \"无额外补充要求\"\n    wiki_ctx = (wiki_context or \"\").strip()[:6000]\n    if not wiki_ctx:\n     \
+          \   wiki_ctx = \"暂无已有 Wiki 知识上下文\"\n    return {\n        \"is_valid\": is_valid,\n        \"clean_topic\": clean,\n\
+          \        \"query_count\": q_count,\n        \"extra_req\": extra,\n        \"wiki_ctx\": wiki_ctx,\n    }\n"
+        variables:
+        - variable: topic
+          value_selector:
+          - start
+          - topic
+        - variable: mode
+          value_selector:
+          - start
+          - mode
+        - variable: extra_requirements
+          value_selector:
+          - start
+          - extra_requirements
+        - variable: wiki_context
+          value_selector:
+          - start
+          - wiki_context
+        outputs:
+          is_valid:
+            type: string
+            children: null
+          clean_topic:
+            type: string
+            children: null
+          query_count:
+            type: number
+            children: null
+          extra_req:
+            type: string
+            children: null
+          wiki_ctx:
+            type: string
+            children: null
+    - id: if_valid
+      type: custom
+      position:
+        x: 680
+        y: 280
+      positionAbsolute:
+        x: 680
+        y: 280
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: if-else
+        title: 主题是否有效
+        desc: 拦截空白或无效主题，避免浪费检索与模型额度
+        version: '1'
+        cases:
+        - case_id: valid
+          logical_operator: and
+          conditions:
+          - variable_selector:
+            - validate_input
+            - is_valid
+            comparison_operator: is
+            value: 'true'
+    - id: invalid_msg
+      type: custom
+      position:
+        x: 1020
+        y: 720
+      positionAbsolute:
+        x: 1020
+        y: 720
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: code
+        title: 空输入提示
+        desc: 返回友好的中文输入校验提示
+        version: '1'
+        code_language: python3
+        code: "def main() -> dict:\n    return {\n        \"report\": \"## 请输入有效的研究主题\\n\\n检测到你输入的 `topic` 为空或过短（少于 2 个有效字符）。请填写具体的研究问题或主题后再运行，例如：`对比\
+          \ Qdrant、Weaviate 和 pgvector 在个人 RAG 项目中的选型差异`。\",\n        \"audit_summary\": \"未执行检索（输入校验拦截：研究主题为空或过短）\",\n  \
+          \      \"research_plan\": \"未生成研究计划（输入校验拦截）\",\n    }\n"
+        variables: []
+        outputs:
+          report:
+            type: string
+            children: null
+          audit_summary:
+            type: string
+            children: null
+          research_plan:
+            type: string
+            children: null
+    - id: get_time
+      type: custom
+      position:
+        x: 980
+        y: 220
+      positionAbsolute:
+        x: 980
+        y: 220
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: tool
+        title: 获取当前日期
+        desc: 获取当前上海时区日期，保证检索时效性
+        version: '1'
+        provider_type: builtin
+        provider_id: time
+        provider_name: time
+        plugin_id: null
+        plugin_unique_identifier: null
+        tool_name: current_time
+        tool_label: 获取当前时间
+        tool_node_version: '2'
+        tool_parameters: {}
+        tool_configurations:
+          format:
+            type: constant
+            value: '%Y-%m-%d'
+          timezone:
+            type: constant
+            value: Asia/Shanghai
+    - id: planner_llm
+      type: custom
+      position:
+        x: 1260
+        y: 220
+      positionAbsolute:
+        x: 1260
+        y: 220
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: llm
+        title: 规划专家角色与子问题
+        desc: mimo-v2.6-flash 生成专家角色、中英文交叉子查询与研究大纲
+        version: '1'
+        model:
+          provider: langgenius/mimo/mimo
+          name: mimo-v2.6-flash
+          mode: chat
+          completion_params:
+            temperature: 0.3
+        context:
+          enabled: false
+          variable_selector: []
+        vision:
+          enabled: false
+        reasoning_format: separated
+        prompt_template:
+        - id: sys-planner
+          role: system
+          text: "你是资深研究规划专家。请根据用户的研究主题、当前日期和补充要求，设计一份高效、中英文交叉的研究检索计划。\n严格输出纯 JSON（不要加多余解释），字段如下：\n{\n  \"role\": \"适合该主题的资深专家角色描述（简体中文，30字内）\"\
+            ,\n  \"queries\": [\"检索词1\", \"检索词2\", ...],\n  \"arxiv_query\": \"适合 ArXiv 论文检索的简短英文关键词（3-6个词）\",\n  \"outline\"\
+            : [\"1. 章节标题\", \"2. 章节标题\", \"3. 章节标题\", \"4. 观点冲突与局限性\"]\n}\n要求：\n1. queries 数组必须恰好包含用户要求的子问题数量。\n2. queries\
+            \ 必须中英文交叉：至少 1 条英文检索词（直查官方文档/基准评测/GitHub/权威外媒），至少 1 条中文检索词（查国内实践/社区对比/踩坑反馈）。\n3. 每条检索词简明精准（4-12 词），适合搜索引擎直接检索。\n\
+            4. 如果提供了「已有 Wiki 知识上下文」，请优先聚焦增量变化、最新进展、对比盲区或待核实争议，避免把子查询浪费在已掌握的基础定义上。"
+        - id: usr-planner
+          role: user
+          text: '当前日期：{{#get_time.text#}}
+
+            研究主题：{{#validate_input.clean_topic#}}
+
+            需要生成的子查询数量：{{#validate_input.query_count#}}
+
+            补充要求：{{#validate_input.extra_req#}}
+
+            已有 Wiki 知识上下文：
+
+            {{#validate_input.wiki_ctx#}}
+
+            请输出规划 JSON。'
+    - id: parse_plan
+      type: custom
+      position:
+        x: 1540
+        y: 220
+      positionAbsolute:
+        x: 1540
+        y: 220
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: code
+        title: 解析研究计划
+        desc: 鲁棒解析规划 JSON 为查询数组与可读大纲
+        version: '1'
+        code_language: python3
+        code: "import json\nimport re\n\ndef extract_json(text: str):\n    raw = (text or \"\").strip()\n    m = re.search(r\"\
+          ```(?:json)?\\s*([\\s\\S]*?)```\", raw, re.IGNORECASE)\n    if m:\n        raw = m.group(1).strip()\n    try:\n\
+          \        return json.loads(raw)\n    except Exception:\n        m2 = re.search(r\"\\{[\\s\\S]*\\}\", raw)\n    \
+          \    if m2:\n            try:\n                return json.loads(m2.group(0))\n            except Exception:\n \
+          \               return {}\n    return {}\n\ndef main(plan_text: str, clean_topic: str, query_count: int) -> dict:\n\
+          \    cnt = int(query_count) if query_count else 3\n    if cnt < 2:\n        cnt = 2\n    if cnt > 5:\n        cnt\
+          \ = 5\n    data = extract_json(plan_text)\n    if not isinstance(data, dict):\n        data = {}\n\n    role = str(data.get(\"\
+          role\") or \"资深行业与技术研究员\").strip()\n    raw_queries = data.get(\"queries\")\n    queries = []\n    if isinstance(raw_queries,\
+          \ list):\n        for q in raw_queries:\n            s = str(q).strip()\n            if s and s not in queries:\n\
+          \                queries.append(s)\n\n    if len(queries) < 2:\n        queries = [\n            f\"{clean_topic}\
+          \ benchmark comparison\",\n            f\"{clean_topic} 优缺点 实践对比\",\n            f\"{clean_topic} architecture limitations\"\
+          ,\n        ]\n    queries = queries[:cnt]\n\n    arxiv_query = str(data.get(\"arxiv_query\") or clean_topic).strip()[:120]\n\
+          \    outline = data.get(\"outline\")\n    if not isinstance(outline, list) or not outline:\n        outline = [\"\
+          1. 核心背景与现状\", \"2. 关键方案对比分析\", \"3. 工程实践与落地建议\", \"4. 观点冲突与局限性\"]\n    outline_md = \"\\n\".join([f\"- {str(x).strip()}\"\
+          \ for x in outline if str(x).strip()])\n    queries_md = \"\\n\".join([f\"{i+1}. {q}\" for i, q in enumerate(queries)])\n\
+          \n    plan_markdown = (\n        f\"**专家角色**：{role}\\n\\n\"\n        f\"**中英文检索子问题**：\\n{queries_md}\\n\\n\"\n \
+          \       f\"**ArXiv 学术检索词**：`{arxiv_query}`\\n\\n\"\n        f\"**拟定报告大纲**：\\n{outline_md}\"\n    )\n    return {\n\
+          \        \"queries\": queries,\n        \"arxiv_query\": arxiv_query,\n        \"role\": role,\n        \"plan_markdown\"\
+          : plan_markdown,\n    }\n"
+        variables:
+        - variable: plan_text
+          value_selector:
+          - planner_llm
+          - text
+        - variable: clean_topic
+          value_selector:
+          - validate_input
+          - clean_topic
+        - variable: query_count
+          value_selector:
+          - validate_input
+          - query_count
+        outputs:
+          queries:
+            type: array[string]
+            children: null
+          arxiv_query:
+            type: string
+            children: null
+          role:
+            type: string
+            children: null
+          plan_markdown:
+            type: string
+            children: null
+    - id: iter_r1
+      type: custom
+      position:
+        x: 1840
+        y: 100
+      positionAbsolute:
+        x: 1840
+        y: 100
+      sourcePosition: right
+      targetPosition: left
+      width: 1750
+      height: 340
+      data:
+        type: iteration
+        title: 首轮并行检索与摘要
+        desc: 对每个子查询并行执行联网搜索、首选网页正文抓取与带出处证据卡片提炼
+        version: '1'
+        start_node_id: iter_r1start
+        iterator_selector:
+        - parse_plan
+        - queries
+        iterator_input_type: array[string]
+        output_selector:
+        - pack_r1
+        - packed
+        output_type: array[string]
+        is_parallel: true
+        parallel_nums: 2
+        error_handle_mode: continue-on-error
+        flatten_output: true
+        width: 1750
+        height: 340
+      zIndex: 1
+    - id: iter_r1start
+      type: custom-iteration-start
+      position:
+        x: 24
+        y: 130
+      positionAbsolute:
+        x: 24
+        y: 130
+      sourcePosition: right
+      targetPosition: left
+      width: 44
+      height: 48
+      data:
+        type: iteration-start
+        title: ''
+        desc: ''
+        version: '1'
+        isInIteration: true
+        isInLoop: false
+      parentId: iter_r1
+      extent: parent
+      zIndex: 1002
+    - id: ddgo_r1
+      type: custom
+      position:
+        x: 110
+        y: 120
+      positionAbsolute:
+        x: 110
+        y: 120
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: tool
+        title: DuckDuckGo 搜索(r1)
+        desc: 联网搜索当前子问题
+        version: '1'
+        provider_type: builtin
+        provider_id: langgenius/duckduckgo/duckduckgo
+        provider_name: langgenius/duckduckgo/duckduckgo
+        plugin_id: langgenius/duckduckgo
+        plugin_unique_identifier: langgenius/duckduckgo:0.0.16@73871aebe9160610f712587cc61460379b387553d79f2875770586818c1a4d33
+        tool_name: ddgo_search
+        tool_label: DuckDuckGo 搜索
+        tool_node_version: '2'
+        tool_parameters:
+          query:
+            type: mixed
+            value: '{{#iter_r1.item#}}'
+        tool_configurations:
+          max_results:
+            type: constant
+            value: 4
+          require_summary:
+            type: constant
+            value: false
+          proxy_server:
+            type: constant
+            value: null
+          backend:
+            type: constant
+            value: null
+        error_strategy: default-value
+        default_value:
+        - key: text
+          type: string
+          value: ''
+        isInIteration: true
+        isInLoop: false
+        iteration_id: iter_r1
+      parentId: iter_r1
+      extent: parent
+      zIndex: 1002
+    - id: extract_r1
+      type: custom
+      position:
+        x: 390
+        y: 120
+      positionAbsolute:
+        x: 390
+        y: 120
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: code
+        title: 提取真实URL(r1)
+        desc: 从搜索结果(json与text)提取真实 URL 白名单、摘要并选出首选深读网页
+        version: '1'
+        code_language: python3
+        code: "import json\nimport re\n\nSKIP_EXTS = (\".jpg\", \".jpeg\", \".png\", \".gif\", \".svg\", \".webp\", \".ico\"\
+          , \".css\", \".js\", \".mp4\", \".mp3\", \".zip\")\nSKIP_DOMAINS = (\"youtube.com\", \"youtu.be\", \"bilibili.com\"\
+          , \"tiktok.com\", \"instagram.com\", \"facebook.com\")\nURL_RE = re.compile(r\"https?://[^\\s)\\]><'\\\"]+\")\n\
+          STRIP_CHARS = \".,;:!?'\\\"()[]>{}\"\n\ndef normalize_href(h: str) -> str:\n    h = (h or \"\").strip().rstrip(STRIP_CHARS)\n\
+          \    if not h:\n        return \"\"\n    if h.startswith(\"/go/v1/\") or h.startswith(\"/\"):\n        return \"\
+          https://search.brave.com\" + h\n    if h.startswith(\"http://\") or h.startswith(\"https://\"):\n        return\
+          \ h\n    return \"\"\n\ndef main(search_text: str, search_json: list, query: str) -> dict:\n    urls = []\n    seen\
+          \ = set()\n    snippet_lines = []\n\n    if isinstance(search_json, list):\n        for row in search_json:\n  \
+          \          if not isinstance(row, dict):\n                continue\n            href = normalize_href(str(row.get(\"\
+          href\") or row.get(\"url\") or \"\"))\n            title = str(row.get(\"title\") or \"\").strip()\n           \
+          \ body = str(row.get(\"body\") or row.get(\"snippet\") or \"\").strip()\n            if not (title or body or href):\n\
+          \                continue\n            if \"engine_status\" in row and not href:\n                continue\n   \
+          \         if href:\n                low = href.lower().split(\"?\")[0]\n                if not any(low.endswith(ext)\
+          \ for ext in SKIP_EXTS):\n                    if href not in seen:\n                        seen.add(href)\n   \
+          \                     urls.append(href)\n            line = f\"- 标题：{title}\\n  链接：{href}\\n  摘要：{body}\"\n    \
+          \        snippet_lines.append(line)\n\n    raw = (search_text or \"\").strip()\n    if raw:\n        for u in URL_RE.findall(raw):\n\
+          \            u = u.rstrip(STRIP_CHARS)\n            low = u.lower().split(\"?\")[0]\n            if any(low.endswith(ext)\
+          \ for ext in SKIP_EXTS):\n                continue\n            if u not in seen:\n                seen.add(u)\n\
+          \                urls.append(u)\n        if not snippet_lines:\n            snippet_lines.append(raw)\n\n    top_url\
+          \ = \"\"\n    for u in urls:\n        low = u.lower()\n        if any(d in low for d in SKIP_DOMAINS):\n       \
+          \     continue\n        if low.split(\"?\")[0].endswith(\".pdf\"):\n            continue\n        if \"search.brave.com/go/v1/\"\
+          \ in low:\n            continue\n        top_url = u\n        break\n    if not top_url and urls:\n        for u\
+          \ in urls:\n            if \"search.brave.com/go/v1/\" not in u.lower():\n                top_url = u\n        \
+          \        break\n\n    snippet = \"\\n\".join(snippet_lines)[:6000]\n    return {\n        \"top_url\": top_url,\n\
+          \        \"urls_json\": json.dumps(urls[:12], ensure_ascii=False),\n        \"search_snippet\": snippet,\n    }\n"
+        variables:
+        - variable: search_text
+          value_selector:
+          - ddgo_r1
+          - text
+        - variable: search_json
+          value_selector:
+          - ddgo_r1
+          - json
+        - variable: query
+          value_selector:
+          - iter_r1
+          - item
+        outputs:
+          top_url:
+            type: string
+            children: null
+          urls_json:
+            type: string
+            children: null
+          search_snippet:
+            type: string
+            children: null
+        isInIteration: true
+        isInLoop: false
+        iteration_id: iter_r1
+      parentId: iter_r1
+      extent: parent
+      zIndex: 1002
+    - id: if_url_r1
+      type: custom
+      position:
+        x: 660
+        y: 120
+      positionAbsolute:
+        x: 660
+        y: 120
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: if-else
+        title: 是否有可抓网页(r1)
+        desc: 有有效 URL 时用 Jina Reader 抓取正文
+        version: '1'
+        cases:
+        - case_id: has_url
+          logical_operator: and
+          conditions:
+          - variable_selector:
+            - extract_r1
+            - top_url
+            comparison_operator: not empty
+            value: ''
+        isInIteration: true
+        isInLoop: false
+        iteration_id: iter_r1
+      parentId: iter_r1
+      extent: parent
+      zIndex: 1002
+    - id: jina_r1
+      type: custom
+      position:
+        x: 930
+        y: 50
+      positionAbsolute:
+        x: 930
+        y: 50
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: tool
+        title: Jina 抓正文(r1)
+        desc: 将首选网页转为干净 Markdown 正文（失败自动降级为空）
+        version: '1'
+        provider_type: builtin
+        provider_id: langgenius/jina_tool/jina
+        provider_name: langgenius/jina_tool/jina
+        plugin_id: langgenius/jina_tool
+        plugin_unique_identifier: langgenius/jina_tool:0.0.16@3652f2f437ac75350f1e71d9bdb083d5fa9e4cf9f9523c9e8bc452755496096e
+        tool_name: jina_reader
+        tool_label: 获取单页面
+        tool_node_version: '2'
+        tool_parameters:
+          url:
+            type: mixed
+            value: '{{#extract_r1.top_url#}}'
+          request_params:
+            type: constant
+            value: null
+        tool_configurations:
+          target_selector:
+            type: constant
+            value: null
+          wait_for_selector:
+            type: constant
+            value: null
+          remove_images:
+            type: constant
+            value: true
+          image_caption:
+            type: constant
+            value: false
+          gather_all_links_at_the_end:
+            type: constant
+            value: false
+          gather_all_images_at_the_end:
+            type: constant
+            value: false
+          proxy_server:
+            type: constant
+            value: null
+          no_cache:
+            type: constant
+            value: false
+          no_cache_track:
+            type: constant
+            value: false
+          summary:
+            type: constant
+            value: false
+          max_retries:
+            type: constant
+            value: 1
+          content_format:
+            type: constant
+            value: markdown
+        error_strategy: default-value
+        default_value:
+        - key: text
+          type: string
+          value: ''
+        isInIteration: true
+        isInLoop: false
+        iteration_id: iter_r1
+      parentId: iter_r1
+      extent: parent
+      zIndex: 1002
+    - id: empty_page_r1
+      type: custom
+      position:
+        x: 930
+        y: 210
+      positionAbsolute:
+        x: 930
+        y: 210
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: code
+        title: 空正文占位(r1)
+        desc: 无有效 URL 时安全返回空正文
+        version: '1'
+        code_language: python3
+        code: "def main() -> dict:\n    return {\"text\": \"\"}\n"
+        variables: []
+        outputs:
+          text:
+            type: string
+            children: null
+        isInIteration: true
+        isInLoop: false
+        iteration_id: iter_r1
+      parentId: iter_r1
+      extent: parent
+      zIndex: 1002
+    - id: agg_page_r1
+      type: custom
+      position:
+        x: 1190
+        y: 120
+      positionAbsolute:
+        x: 1190
+        y: 120
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: variable-aggregator
+        title: 汇合网页正文(r1)
+        desc: 汇合 Jina 正文或空占位
+        version: '1'
+        output_type: string
+        variables:
+        - - jina_r1
+          - text
+        - - empty_page_r1
+          - text
+        advanced_settings:
+          group_enabled: false
+          groups: []
+        isInIteration: true
+        isInLoop: false
+        iteration_id: iter_r1
+      parentId: iter_r1
+      extent: parent
+      zIndex: 1002
+    - id: sum_r1
+      type: custom
+      position:
+        x: 1360
+        y: 120
+      positionAbsolute:
+        x: 1360
+        y: 120
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: llm
+        title: 提炼证据卡片(r1)
+        desc: 使用 mimo-v2.6-flash 将检索结果提炼为带 URL 的证据卡片
+        version: '1'
+        model:
+          provider: langgenius/mimo/mimo
+          name: mimo-v2.6-flash
+          mode: chat
+          completion_params:
+            temperature: 0.2
+        context:
+          enabled: false
+          variable_selector: []
+        vision:
+          enabled: false
+        reasoning_format: separated
+        prompt_template:
+        - id: sys-sum_r1
+          role: system
+          text: '你是严谨的资料研究助手。你的任务是根据给定子查询的搜索摘要与抓取到的网页正文，提炼出高信息密度、客观、可溯源的中文证据卡片。
+
+            严格规则：
+
+            1. 只能陈述搜索摘要或网页正文中明确出现的数据、事实、版本号、观点与局限性。
+
+            2. 每条关键事实后必须用括号标明原始来源 URL（直接复制给定文本中的真实 URL，绝不允许编造、猜测或拼接未出现的链接）。
+
+            3. 如果搜索摘要与网页正文均为空或与子查询无关，必须明确输出“本路子查询未检索到可靠公开证据”，不要自行脑补。
+
+            4. 控制在 400–650 字以内，优先保留具体指标、架构差异、优缺点和争议点。'
+        - id: usr-sum_r1
+          role: user
+          text: '子查询：{{#iter_r1.item#}}
+
+            首选深读网页 URL：{{#extract_r1.top_url#}}
+
+
+            【搜索引擎摘要】
+
+            {{#extract_r1.search_snippet#}}
+
+
+            【首选网页抓取正文（可能为空）】
+
+            {{#agg_page_r1.output#}}
+
+
+            请输出结构化证据卡片（简体中文）。'
+        isInIteration: true
+        isInLoop: false
+        iteration_id: iter_r1
+      parentId: iter_r1
+      extent: parent
+      zIndex: 1002
+    - id: pack_r1
+      type: custom
+      position:
+        x: 1540
+        y: 120
+      positionAbsolute:
+        x: 1540
+        y: 120
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: code
+        title: 打包证据与URL(r1)
+        desc: 将证据卡片与机器提取的原始 URL 白名单打包输出
+        version: '1'
+        code_language: python3
+        code: "def main(query: str, summary: str, urls_json: str) -> dict:\n    q = (query or \"\").strip()\n    s = (summary\
+          \ or \"\").strip()\n    u = (urls_json or \"[]\").strip()\n    packed = f\"### 子查询：{q}\\n{s}\\n===URLS_JSON==={u}===END_URLS===\"\
+          \n    return {\"packed\": packed}\n"
+        variables:
+        - variable: query
+          value_selector:
+          - iter_r1
+          - item
+        - variable: summary
+          value_selector:
+          - sum_r1
+          - text
+        - variable: urls_json
+          value_selector:
+          - extract_r1
+          - urls_json
+        outputs:
+          packed:
+            type: string
+            children: null
+        isInIteration: true
+        isInLoop: false
+        iteration_id: iter_r1
+      parentId: iter_r1
+      extent: parent
+      zIndex: 1002
+    - id: if_arxiv
+      type: custom
+      position:
+        x: 3680
+        y: 220
+      positionAbsolute:
+        x: 3680
+        y: 220
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: if-else
+        title: 是否开启 ArXiv
+        desc: 按用户开关决定是否补查 ArXiv 学术论文
+        version: '1'
+        cases:
+        - case_id: enable_arxiv
+          logical_operator: and
+          conditions:
+          - variable_selector:
+            - start
+            - include_arxiv
+            comparison_operator: is
+            value: 'true'
+    - id: arxiv_tool
+      type: custom
+      position:
+        x: 3980
+        y: 120
+      positionAbsolute:
+        x: 3980
+        y: 120
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: tool
+        title: ArXiv 论文检索
+        desc: 检索相关学术论文摘要与 arxiv.org 链接（失败自动降级）
+        version: '1'
+        provider_type: builtin
+        provider_id: langgenius/arxiv/arxiv
+        provider_name: langgenius/arxiv/arxiv
+        plugin_id: langgenius/arxiv
+        plugin_unique_identifier: langgenius/arxiv:0.0.12@442acc69d6f647af03ba52f71de2382547249953c3343a0531c9645344052ca7
+        tool_name: arxiv_search
+        tool_label: Arxiv 搜索
+        tool_node_version: '2'
+        tool_parameters:
+          query:
+            type: mixed
+            value: '{{#parse_plan.arxiv_query#}}'
+        tool_configurations: {}
+        error_strategy: default-value
+        default_value:
+        - key: text
+          type: string
+          value: ''
+    - id: noop_arxiv
+      type: custom
+      position:
+        x: 3980
+        y: 320
+      positionAbsolute:
+        x: 3980
+        y: 320
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: code
+        title: 跳过学术检索
+        desc: 未开启 ArXiv 时输出空串
+        version: '1'
+        code_language: python3
+        code: "def main() -> dict:\n    return {\"text\": \"\"}\n"
+        variables: []
+        outputs:
+          text:
+            type: string
+            children: null
+    - id: agg_arxiv
+      type: custom
+      position:
+        x: 4280
+        y: 220
+      positionAbsolute:
+        x: 4280
+        y: 220
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: variable-aggregator
+        title: 汇合学术证据
+        desc: 汇合 ArXiv 检索结果或空占位
+        version: '1'
+        output_type: string
+        variables:
+        - - arxiv_tool
+          - text
+        - - noop_arxiv
+          - text
+        advanced_settings:
+          group_enabled: false
+          groups: []
+    - id: merge_r1
+      type: custom
+      position:
+        x: 4580
+        y: 220
+      positionAbsolute:
+        x: 4580
+        y: 220
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: code
+        title: 汇总首轮证据池
+        desc: 汇总全部证据卡片并提取去重后的真实 URL 白名单
+        version: '1'
+        code_language: python3
+        code: "import json\nimport re\n\ndef main(items: list, arxiv_text: str) -> dict:\n    cards = []\n    urls = []\n\
+          \    seen = set()\n    for it in (items or []):\n        s = str(it or \"\")\n        m = re.search(r\"===URLS_JSON===([\\\
+          s\\S]*?)===END_URLS===\", s)\n        if m:\n            body = s[:m.start()].strip()\n            try:\n      \
+          \          arr = json.loads(m.group(1).strip())\n                if isinstance(arr, list):\n                   \
+          \ for u in arr:\n                        us = str(u).strip()\n                        if us and us not in seen:\n\
+          \                            seen.add(us)\n                            urls.append(us)\n            except Exception:\n\
+          \                pass\n        else:\n            body = s.strip()\n        if body:\n            cards.append(body)\n\
+          \n    arx = (arxiv_text or \"\").strip()\n    if arx:\n        arx_urls = re.findall(r\"https?://[^\\s)\\]><'\\\"\
+          ]+\", arx)\n        for u in arx_urls:\n            us = u.rstrip(\".,;:!?'\\\"()[]>{}\")\n            if us and\
+          \ us not in seen:\n                seen.add(us)\n                urls.append(us)\n        cards.append(\"### ArXiv\
+          \ 学术论文检索结果\\n\" + arx[:4500])\n\n    evidence = \"\\n\\n---\\n\\n\".join(cards)[:26000]\n    if not evidence.strip():\n\
+          \        evidence = \"本次未检索到任何有效公开信源。\"\n    return {\n        \"evidence_text\": evidence,\n        \"urls_json\"\
+          : json.dumps(urls, ensure_ascii=False),\n        \"source_count\": len(urls),\n    }\n"
+        variables:
+        - variable: items
+          value_selector:
+          - iter_r1
+          - output
+        - variable: arxiv_text
+          value_selector:
+          - agg_arxiv
+          - output
+        outputs:
+          evidence_text:
+            type: string
+            children: null
+          urls_json:
+            type: string
+            children: null
+          source_count:
+            type: number
+            children: null
+    - id: if_deep
+      type: custom
+      position:
+        x: 4880
+        y: 220
+      positionAbsolute:
+        x: 4880
+        y: 220
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: if-else
+        title: 是否深度模式
+        desc: deep 模式执行信息缺口评估与第二轮补查
+        version: '1'
+        cases:
+        - case_id: is_deep
+          logical_operator: and
+          conditions:
+          - variable_selector:
+            - start
+            - mode
+            comparison_operator: is
+            value: deep
+    - id: gap_llm
+      type: custom
+      position:
+        x: 5180
+        y: 80
+      positionAbsolute:
+        x: 5180
+        y: 80
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: llm
+        title: 深度模式缺口评估
+        desc: mimo-v2.6-flash 识别首轮证据盲区并生成 2 个追问检索词
+        version: '1'
+        model:
+          provider: langgenius/mimo/mimo
+          name: mimo-v2.6-flash
+          mode: chat
+          completion_params:
+            temperature: 0.3
+        context:
+          enabled: false
+          variable_selector: []
+        vision:
+          enabled: false
+        reasoning_format: separated
+        prompt_template:
+        - id: sys-gap
+          role: system
+          text: '你是深度研究质检分析师。请审阅当前研究计划与首轮证据池，识别尚未充分覆盖的关键缺口（例如缺少最新基准数据、真实生产踩坑/负面评价、核心架构细节或反面观点），输出纯 JSON：{"gaps": ["缺口描述"],
+            "followup_queries": ["精准补查词1", "精准补查词2"]}
+
+            要求：followup_queries 最多 2 条，与首轮检索词尽量互补，适合搜索引擎直接查询。'
+        - id: usr-gap
+          role: user
+          text: '研究主题：{{#validate_input.clean_topic#}}
+
+            研究计划：
+
+            {{#parse_plan.plan_markdown#}}
+
+
+            首轮已收集证据：
+
+            {{#merge_r1.evidence_text#}}
+
+
+            请识别信息缺口并输出补查 JSON。'
+    - id: parse_gap
+      type: custom
+      position:
+        x: 5480
+        y: 80
+      positionAbsolute:
+        x: 5480
+        y: 80
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: code
+        title: 解析补查查询
+        desc: 解析最多 2 条深度补查检索词
+        version: '1'
+        code_language: python3
+        code: "import json\nimport re\n\ndef main(gap_text: str, clean_topic: str) -> dict:\n    raw = (gap_text or \"\").strip()\n\
+          \    m = re.search(r\"```(?:json)?\\s*([\\s\\S]*?)```\", raw, re.IGNORECASE)\n    if m:\n        raw = m.group(1).strip()\n\
+          \    data = {}\n    try:\n        data = json.loads(raw)\n    except Exception:\n        m2 = re.search(r\"\\{[\\\
+          s\\S]*\\}\", raw)\n        if m2:\n            try:\n                data = json.loads(m2.group(0))\n          \
+          \  except Exception:\n                data = {}\n    qs = []\n    if isinstance(data, dict) and isinstance(data.get(\"\
+          followup_queries\"), list):\n        for q in data[\"followup_queries\"]:\n            s = str(q).strip()\n    \
+          \        if s and s not in qs:\n                qs.append(s)\n    if not qs:\n        qs = [f\"{clean_topic} limitations\
+          \ criticism benchmark\", f\"{clean_topic} 局限性 踩坑 评测\"]\n    return {\"followup_queries\": qs[:2]}\n"
+        variables:
+        - variable: gap_text
+          value_selector:
+          - gap_llm
+          - text
+        - variable: clean_topic
+          value_selector:
+          - validate_input
+          - clean_topic
+        outputs:
+          followup_queries:
+            type: array[string]
+            children: null
+    - id: iter_r2
+      type: custom
+      position:
+        x: 5780
+        y: -40
+      positionAbsolute:
+        x: 5780
+        y: -40
+      sourcePosition: right
+      targetPosition: left
+      width: 1750
+      height: 340
+      data:
+        type: iteration
+        title: 二轮并行补查与摘要
+        desc: 对每个子查询并行执行联网搜索、首选网页正文抓取与带出处证据卡片提炼
+        version: '1'
+        start_node_id: iter_r2start
+        iterator_selector:
+        - parse_gap
+        - followup_queries
+        iterator_input_type: array[string]
+        output_selector:
+        - pack_r2
+        - packed
+        output_type: array[string]
+        is_parallel: true
+        parallel_nums: 2
+        error_handle_mode: continue-on-error
+        flatten_output: true
+        width: 1750
+        height: 340
+      zIndex: 1
+    - id: iter_r2start
+      type: custom-iteration-start
+      position:
+        x: 24
+        y: 130
+      positionAbsolute:
+        x: 24
+        y: 130
+      sourcePosition: right
+      targetPosition: left
+      width: 44
+      height: 48
+      data:
+        type: iteration-start
+        title: ''
+        desc: ''
+        version: '1'
+        isInIteration: true
+        isInLoop: false
+      parentId: iter_r2
+      extent: parent
+      zIndex: 1002
+    - id: ddgo_r2
+      type: custom
+      position:
+        x: 110
+        y: 120
+      positionAbsolute:
+        x: 110
+        y: 120
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: tool
+        title: DuckDuckGo 搜索(r2)
+        desc: 联网搜索当前子问题
+        version: '1'
+        provider_type: builtin
+        provider_id: langgenius/duckduckgo/duckduckgo
+        provider_name: langgenius/duckduckgo/duckduckgo
+        plugin_id: langgenius/duckduckgo
+        plugin_unique_identifier: langgenius/duckduckgo:0.0.16@73871aebe9160610f712587cc61460379b387553d79f2875770586818c1a4d33
+        tool_name: ddgo_search
+        tool_label: DuckDuckGo 搜索
+        tool_node_version: '2'
+        tool_parameters:
+          query:
+            type: mixed
+            value: '{{#iter_r2.item#}}'
+        tool_configurations:
+          max_results:
+            type: constant
+            value: 4
+          require_summary:
+            type: constant
+            value: false
+          proxy_server:
+            type: constant
+            value: null
+          backend:
+            type: constant
+            value: null
+        error_strategy: default-value
+        default_value:
+        - key: text
+          type: string
+          value: ''
+        isInIteration: true
+        isInLoop: false
+        iteration_id: iter_r2
+      parentId: iter_r2
+      extent: parent
+      zIndex: 1002
+    - id: extract_r2
+      type: custom
+      position:
+        x: 390
+        y: 120
+      positionAbsolute:
+        x: 390
+        y: 120
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: code
+        title: 提取真实URL(r2)
+        desc: 从搜索结果(json与text)提取真实 URL 白名单、摘要并选出首选深读网页
+        version: '1'
+        code_language: python3
+        code: "import json\nimport re\n\nSKIP_EXTS = (\".jpg\", \".jpeg\", \".png\", \".gif\", \".svg\", \".webp\", \".ico\"\
+          , \".css\", \".js\", \".mp4\", \".mp3\", \".zip\")\nSKIP_DOMAINS = (\"youtube.com\", \"youtu.be\", \"bilibili.com\"\
+          , \"tiktok.com\", \"instagram.com\", \"facebook.com\")\nURL_RE = re.compile(r\"https?://[^\\s)\\]><'\\\"]+\")\n\
+          STRIP_CHARS = \".,;:!?'\\\"()[]>{}\"\n\ndef normalize_href(h: str) -> str:\n    h = (h or \"\").strip().rstrip(STRIP_CHARS)\n\
+          \    if not h:\n        return \"\"\n    if h.startswith(\"/go/v1/\") or h.startswith(\"/\"):\n        return \"\
+          https://search.brave.com\" + h\n    if h.startswith(\"http://\") or h.startswith(\"https://\"):\n        return\
+          \ h\n    return \"\"\n\ndef main(search_text: str, search_json: list, query: str) -> dict:\n    urls = []\n    seen\
+          \ = set()\n    snippet_lines = []\n\n    if isinstance(search_json, list):\n        for row in search_json:\n  \
+          \          if not isinstance(row, dict):\n                continue\n            href = normalize_href(str(row.get(\"\
+          href\") or row.get(\"url\") or \"\"))\n            title = str(row.get(\"title\") or \"\").strip()\n           \
+          \ body = str(row.get(\"body\") or row.get(\"snippet\") or \"\").strip()\n            if not (title or body or href):\n\
+          \                continue\n            if \"engine_status\" in row and not href:\n                continue\n   \
+          \         if href:\n                low = href.lower().split(\"?\")[0]\n                if not any(low.endswith(ext)\
+          \ for ext in SKIP_EXTS):\n                    if href not in seen:\n                        seen.add(href)\n   \
+          \                     urls.append(href)\n            line = f\"- 标题：{title}\\n  链接：{href}\\n  摘要：{body}\"\n    \
+          \        snippet_lines.append(line)\n\n    raw = (search_text or \"\").strip()\n    if raw:\n        for u in URL_RE.findall(raw):\n\
+          \            u = u.rstrip(STRIP_CHARS)\n            low = u.lower().split(\"?\")[0]\n            if any(low.endswith(ext)\
+          \ for ext in SKIP_EXTS):\n                continue\n            if u not in seen:\n                seen.add(u)\n\
+          \                urls.append(u)\n        if not snippet_lines:\n            snippet_lines.append(raw)\n\n    top_url\
+          \ = \"\"\n    for u in urls:\n        low = u.lower()\n        if any(d in low for d in SKIP_DOMAINS):\n       \
+          \     continue\n        if low.split(\"?\")[0].endswith(\".pdf\"):\n            continue\n        if \"search.brave.com/go/v1/\"\
+          \ in low:\n            continue\n        top_url = u\n        break\n    if not top_url and urls:\n        for u\
+          \ in urls:\n            if \"search.brave.com/go/v1/\" not in u.lower():\n                top_url = u\n        \
+          \        break\n\n    snippet = \"\\n\".join(snippet_lines)[:6000]\n    return {\n        \"top_url\": top_url,\n\
+          \        \"urls_json\": json.dumps(urls[:12], ensure_ascii=False),\n        \"search_snippet\": snippet,\n    }\n"
+        variables:
+        - variable: search_text
+          value_selector:
+          - ddgo_r2
+          - text
+        - variable: search_json
+          value_selector:
+          - ddgo_r2
+          - json
+        - variable: query
+          value_selector:
+          - iter_r2
+          - item
+        outputs:
+          top_url:
+            type: string
+            children: null
+          urls_json:
+            type: string
+            children: null
+          search_snippet:
+            type: string
+            children: null
+        isInIteration: true
+        isInLoop: false
+        iteration_id: iter_r2
+      parentId: iter_r2
+      extent: parent
+      zIndex: 1002
+    - id: if_url_r2
+      type: custom
+      position:
+        x: 660
+        y: 120
+      positionAbsolute:
+        x: 660
+        y: 120
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: if-else
+        title: 是否有可抓网页(r2)
+        desc: 有有效 URL 时用 Jina Reader 抓取正文
+        version: '1'
+        cases:
+        - case_id: has_url
+          logical_operator: and
+          conditions:
+          - variable_selector:
+            - extract_r2
+            - top_url
+            comparison_operator: not empty
+            value: ''
+        isInIteration: true
+        isInLoop: false
+        iteration_id: iter_r2
+      parentId: iter_r2
+      extent: parent
+      zIndex: 1002
+    - id: jina_r2
+      type: custom
+      position:
+        x: 930
+        y: 50
+      positionAbsolute:
+        x: 930
+        y: 50
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: tool
+        title: Jina 抓正文(r2)
+        desc: 将首选网页转为干净 Markdown 正文（失败自动降级为空）
+        version: '1'
+        provider_type: builtin
+        provider_id: langgenius/jina_tool/jina
+        provider_name: langgenius/jina_tool/jina
+        plugin_id: langgenius/jina_tool
+        plugin_unique_identifier: langgenius/jina_tool:0.0.16@3652f2f437ac75350f1e71d9bdb083d5fa9e4cf9f9523c9e8bc452755496096e
+        tool_name: jina_reader
+        tool_label: 获取单页面
+        tool_node_version: '2'
+        tool_parameters:
+          url:
+            type: mixed
+            value: '{{#extract_r2.top_url#}}'
+          request_params:
+            type: constant
+            value: null
+        tool_configurations:
+          target_selector:
+            type: constant
+            value: null
+          wait_for_selector:
+            type: constant
+            value: null
+          remove_images:
+            type: constant
+            value: true
+          image_caption:
+            type: constant
+            value: false
+          gather_all_links_at_the_end:
+            type: constant
+            value: false
+          gather_all_images_at_the_end:
+            type: constant
+            value: false
+          proxy_server:
+            type: constant
+            value: null
+          no_cache:
+            type: constant
+            value: false
+          no_cache_track:
+            type: constant
+            value: false
+          summary:
+            type: constant
+            value: false
+          max_retries:
+            type: constant
+            value: 1
+          content_format:
+            type: constant
+            value: markdown
+        error_strategy: default-value
+        default_value:
+        - key: text
+          type: string
+          value: ''
+        isInIteration: true
+        isInLoop: false
+        iteration_id: iter_r2
+      parentId: iter_r2
+      extent: parent
+      zIndex: 1002
+    - id: empty_page_r2
+      type: custom
+      position:
+        x: 930
+        y: 210
+      positionAbsolute:
+        x: 930
+        y: 210
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: code
+        title: 空正文占位(r2)
+        desc: 无有效 URL 时安全返回空正文
+        version: '1'
+        code_language: python3
+        code: "def main() -> dict:\n    return {\"text\": \"\"}\n"
+        variables: []
+        outputs:
+          text:
+            type: string
+            children: null
+        isInIteration: true
+        isInLoop: false
+        iteration_id: iter_r2
+      parentId: iter_r2
+      extent: parent
+      zIndex: 1002
+    - id: agg_page_r2
+      type: custom
+      position:
+        x: 1190
+        y: 120
+      positionAbsolute:
+        x: 1190
+        y: 120
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: variable-aggregator
+        title: 汇合网页正文(r2)
+        desc: 汇合 Jina 正文或空占位
+        version: '1'
+        output_type: string
+        variables:
+        - - jina_r2
+          - text
+        - - empty_page_r2
+          - text
+        advanced_settings:
+          group_enabled: false
+          groups: []
+        isInIteration: true
+        isInLoop: false
+        iteration_id: iter_r2
+      parentId: iter_r2
+      extent: parent
+      zIndex: 1002
+    - id: sum_r2
+      type: custom
+      position:
+        x: 1360
+        y: 120
+      positionAbsolute:
+        x: 1360
+        y: 120
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: llm
+        title: 提炼证据卡片(r2)
+        desc: 使用 mimo-v2.6-flash 将检索结果提炼为带 URL 的证据卡片
+        version: '1'
+        model:
+          provider: langgenius/mimo/mimo
+          name: mimo-v2.6-flash
+          mode: chat
+          completion_params:
+            temperature: 0.2
+        context:
+          enabled: false
+          variable_selector: []
+        vision:
+          enabled: false
+        reasoning_format: separated
+        prompt_template:
+        - id: sys-sum_r2
+          role: system
+          text: '你是严谨的资料研究助手。你的任务是根据给定子查询的搜索摘要与抓取到的网页正文，提炼出高信息密度、客观、可溯源的中文证据卡片。
+
+            严格规则：
+
+            1. 只能陈述搜索摘要或网页正文中明确出现的数据、事实、版本号、观点与局限性。
+
+            2. 每条关键事实后必须用括号标明原始来源 URL（直接复制给定文本中的真实 URL，绝不允许编造、猜测或拼接未出现的链接）。
+
+            3. 如果搜索摘要与网页正文均为空或与子查询无关，必须明确输出“本路子查询未检索到可靠公开证据”，不要自行脑补。
+
+            4. 控制在 400–650 字以内，优先保留具体指标、架构差异、优缺点和争议点。'
+        - id: usr-sum_r2
+          role: user
+          text: '子查询：{{#iter_r2.item#}}
+
+            首选深读网页 URL：{{#extract_r2.top_url#}}
+
+
+            【搜索引擎摘要】
+
+            {{#extract_r2.search_snippet#}}
+
+
+            【首选网页抓取正文（可能为空）】
+
+            {{#agg_page_r2.output#}}
+
+
+            请输出结构化证据卡片（简体中文）。'
+        isInIteration: true
+        isInLoop: false
+        iteration_id: iter_r2
+      parentId: iter_r2
+      extent: parent
+      zIndex: 1002
+    - id: pack_r2
+      type: custom
+      position:
+        x: 1540
+        y: 120
+      positionAbsolute:
+        x: 1540
+        y: 120
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: code
+        title: 打包证据与URL(r2)
+        desc: 将证据卡片与机器提取的原始 URL 白名单打包输出
+        version: '1'
+        code_language: python3
+        code: "def main(query: str, summary: str, urls_json: str) -> dict:\n    q = (query or \"\").strip()\n    s = (summary\
+          \ or \"\").strip()\n    u = (urls_json or \"[]\").strip()\n    packed = f\"### 子查询：{q}\\n{s}\\n===URLS_JSON==={u}===END_URLS===\"\
+          \n    return {\"packed\": packed}\n"
+        variables:
+        - variable: query
+          value_selector:
+          - iter_r2
+          - item
+        - variable: summary
+          value_selector:
+          - sum_r2
+          - text
+        - variable: urls_json
+          value_selector:
+          - extract_r2
+          - urls_json
+        outputs:
+          packed:
+            type: string
+            children: null
+        isInIteration: true
+        isInLoop: false
+        iteration_id: iter_r2
+      parentId: iter_r2
+      extent: parent
+      zIndex: 1002
+    - id: merge_all
+      type: custom
+      position:
+        x: 7600
+        y: 80
+      positionAbsolute:
+        x: 7600
+        y: 80
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: code
+        title: 合并两轮证据池
+        desc: 合并首轮与第二轮补查证据并去重 URL 白名单
+        version: '1'
+        code_language: python3
+        code: "import json\nimport re\n\ndef main(r1_evidence: str, r1_urls_json: str, r2_items: list) -> dict:\n    urls\
+          \ = []\n    seen = set()\n    try:\n        for u in json.loads(r1_urls_json or \"[]\"):\n            us = str(u).strip()\n\
+          \            if us and us not in seen:\n                seen.add(us)\n                urls.append(us)\n    except\
+          \ Exception:\n        pass\n\n    r2_cards = []\n    for it in (r2_items or []):\n        s = str(it or \"\")\n\
+          \        m = re.search(r\"===URLS_JSON===([\\s\\S]*?)===END_URLS===\", s)\n        if m:\n            body = s[:m.start()].strip()\n\
+          \            try:\n                arr = json.loads(m.group(1).strip())\n                if isinstance(arr, list):\n\
+          \                    for u in arr:\n                        us = str(u).strip()\n                        if us and\
+          \ us not in seen:\n                            seen.add(us)\n                            urls.append(us)\n     \
+          \       except Exception:\n                pass\n        else:\n            body = s.strip()\n        if body:\n\
+          \            r2_cards.append(body)\n\n    combined = (r1_evidence or \"\").strip()\n    if r2_cards:\n        combined\
+          \ = combined + \"\\n\\n=== 第二轮深度缺口补查证据 ===\\n\\n\" + \"\\n\\n---\\n\\n\".join(r2_cards)\n    return {\n        \"\
+          evidence_text\": combined[:36000],\n        \"urls_json\": json.dumps(urls, ensure_ascii=False),\n    }\n"
+        variables:
+        - variable: r1_evidence
+          value_selector:
+          - merge_r1
+          - evidence_text
+        - variable: r1_urls_json
+          value_selector:
+          - merge_r1
+          - urls_json
+        - variable: r2_items
+          value_selector:
+          - iter_r2
+          - output
+        outputs:
+          evidence_text:
+            type: string
+            children: null
+          urls_json:
+            type: string
+            children: null
+    - id: agg_evidence
+      type: custom
+      position:
+        x: 7900
+        y: 220
+      positionAbsolute:
+        x: 7900
+        y: 220
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 180
+      data:
+        type: variable-aggregator
+        title: 汇合最终证据池
+        desc: 按分组汇合快速模式(merge_r1)或深度模式(merge_all)的证据与 URL 集合
+        version: '1'
+        output_type: string
+        variables:
+        - - merge_all
+          - evidence_text
+        - - merge_r1
+          - evidence_text
+        advanced_settings:
+          group_enabled: true
+          groups:
+          - groupId: grp-ev-001
+            group_name: evidence_text
+            output_type: string
+            variables:
+            - - merge_all
+              - evidence_text
+            - - merge_r1
+              - evidence_text
+          - groupId: grp-urls-002
+            group_name: urls_json
+            output_type: string
+            variables:
+            - - merge_all
+              - urls_json
+            - - merge_r1
+              - urls_json
+    - id: writer_llm
+      type: custom
+      position:
+        x: 8220
+        y: 220
+      positionAbsolute:
+        x: 8220
+        y: 220
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: llm
+        title: 撰写深度研究报告
+        desc: 使用 mimo-v2.6-pro 综合全部证据池撰写带编号引用的深度研报
+        version: '1'
+        model:
+          provider: langgenius/mimo/mimo
+          name: mimo-v2.6-pro
+          mode: chat
+          completion_params:
+            temperature: 0.4
+        context:
+          enabled: false
+          variable_selector: []
+        vision:
+          enabled: false
+        reasoning_format: separated
+        prompt_template:
+        - id: sys-writer
+          role: system
+          text: "你扮演角色：{{#parse_plan.role#}}。\n请基于提供的真实检索证据，撰写一份专业、深入、客观、结构清晰的简体中文深度研究报告。\n\n必须严格遵守以下规范：\n1. 报告必须包含以下结构：\n\
+            \   - `# <报告标题>`\n   - `## 核心结论摘要（TL;DR）`（3–5 条高密度结论）\n   - 分章节深入分析（结合对比 Markdown 表格，以及至少 1 张合法的 `mermaid` 选型/架构流程图，节点名若含括号请用双引号包裹）\n\
+            \   - `## 观点冲突与局限性`（必须客观指出争议、短板、适用边界与本次检索未覆盖的空白）\n   - `## 参考文献`（按编号列出正文实际引用的来源）\n2. **引用铁律（最高优先级）**：\n   - 正文引用请使用标准\
+            \ Markdown 链接格式 `[1](完整真实URL)`。\n   - **只允许引用证据池中真实出现过的完整 HTTP(S) URL！严禁编造、猜测、补全或凭记忆写任何未在证据池中出现的网址！**\n   - 对于\
+            \ ArXiv 学术论文证据，如果证据中仅提供论文标题、作者与发布日期而无 URL，请以学术格式《论文标题》(Authors, Published) 引用，切勿凭空拼接 `arxiv.org/abs/...` 编号链接。\n\
+            \   - 如果证据池中几乎没有与主题相关的可靠公开资料（例如虚构或极冷门概念），请**诚实明确说明“未检索到可靠公开证据”**，禁止胡编事实，也禁止输出任何虚假链接。\n3. **已有 Wiki 知识衔接**：如果提供了有效的「已有\
+            \ Wiki 知识上下文」，请在正文中自然衔接既有结论，明确指出本次最新检索带来的**增量发现、版本演进或与既有 Wiki 观点的冲突/修正**；但切勿把 Wiki 上下文当作外部 HTTP 链接引用。\n4. 全程使用简体中文，保持客观克制、重数据与事实依据。"
+        - id: usr-writer
+          role: user
+          text: '当前日期：{{#get_time.text#}}
+
+            研究主题：{{#validate_input.clean_topic#}}
+
+            用户补充要求：{{#validate_input.extra_req#}}
+
+
+            【已有 Wiki 知识上下文（来自本地知识库，仅供增量对照，非外部引用 URL）】
+
+            {{#validate_input.wiki_ctx#}}
+
+
+            【研究规划】
+
+            {{#parse_plan.plan_markdown#}}
+
+
+            【检索收集到的全部证据池】
+
+            {{#agg_evidence.evidence_text.output#}}
+
+
+            请开始撰写最终深度研究报告（简体中文 Markdown）。'
+    - id: citation_audit
+      type: custom
+      position:
+        x: 8520
+        y: 220
+      positionAbsolute:
+        x: 8520
+        y: 220
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 96
+      data:
+        type: code
+        title: 确定性引用 URL 审计
+        desc: 离线 Python 代码校验正文全部引用链接是否均来自真实检索信源池
+        version: '1'
+        code_language: python3
+        code: "import json\nimport re\nfrom urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit\n\nTRACKING_PARAMS\
+          \ = {\n    \"fbclid\", \"gclid\", \"dclid\", \"gbraid\", \"wbraid\",\n    \"mc_cid\", \"mc_eid\", \"msclkid\", \"\
+          igshid\", \"spm\", \"from\", \"ref\"\n}\nTRAILING_PUNCT = \".,;:!?'\\\"`>]*_~）】，。；：！？\"\n\ndef normalize_url(url:\
+          \ str) -> str:\n    if not isinstance(url, str):\n        return \"\"\n    raw = url.strip().rstrip(TRAILING_PUNCT)\n\
+          \    if not raw:\n        return \"\"\n    try:\n        p = urlsplit(raw)\n        scheme = p.scheme.lower()\n\
+          \        if scheme not in (\"http\", \"https\") or not p.hostname:\n            return raw\n        host = p.hostname.lower().rstrip(\"\
+          .\")\n        port = p.port\n        if port is None or (scheme == \"http\" and port == 80) or (scheme == \"https\"\
+          \ and port == 443):\n            netloc = host\n        else:\n            netloc = f\"{host}:{port}\"\n       \
+          \ path = p.path or \"\"\n        if path != \"/\" and path.endswith(\"/\"):\n            path = path.rstrip(\"/\"\
+          )\n        q = [\n            (k, v) for k, v in parse_qsl(p.query, keep_blank_values=True)\n            if not\
+          \ k.lower().startswith(\"utm_\") and k.lower() not in TRACKING_PARAMS\n        ]\n        q.sort()\n        query\
+          \ = urlencode(q, doseq=True)\n        return urlunsplit((scheme, netloc, path, query, \"\"))\n    except Exception:\n\
+          \        return raw\n\ndef strip_code(md: str) -> str:\n    no_fence = re.sub(r\"```[\\s\\S]*?```\", \"\", md)\n\
+          \    no_tilde = re.sub(r\"~~~[\\s\\S]*?~~~\", \"\", no_fence)\n    no_inline = re.sub(r\"`[^`\\n]+`\", \"\", no_tilde)\n\
+          \    return no_inline\n\ndef main(report_text: str, urls_json: str) -> dict:\n    report = (report_text or \"\"\
+          ).strip()\n    try:\n        known_raw = json.loads(urls_json or \"[]\")\n        if not isinstance(known_raw, list):\n\
+          \            known_raw = []\n    except Exception:\n        known_raw = []\n\n    known_norm = {}\n    for u in\
+          \ known_raw:\n        if isinstance(u, str) and u.strip():\n            nk = normalize_url(u)\n            if nk:\n\
+          \                known_norm[nk] = u.strip()\n\n    cleaned = strip_code(report)\n    raw_matches = re.findall(r\"\
+          https?://[^\\s\\)\\]\\>\\\"\\'\\<]+\", cleaned)\n    cited = []\n    cited_seen = set()\n    for m in raw_matches:\n\
+          \        u = m.rstrip(TRAILING_PUNCT)\n        nu = normalize_url(u)\n        if nu and nu not in cited_seen:\n\
+          \            cited_seen.add(nu)\n            cited.append((u, nu))\n\n    verified = []\n    unverified = []\n \
+          \   for orig, nu in cited:\n        if nu in known_norm:\n            verified.append(orig)\n        else:\n   \
+          \         unverified.append(orig)\n\n    total_cited = len(cited)\n    verified_cnt = len(verified)\n    source_pool_cnt\
+          \ = len(known_norm)\n    if total_cited > 0:\n        rate = round((verified_cnt / total_cited) * 100.0, 1)\n  \
+          \      rate_str = f\"{rate}%\"\n    else:\n        rate_str = \"N/A（正文未包含外部链接）\"\n\n    lines = [\n        \"\"\
+          ,\n        \"---\",\n        \"## 引用可信度审计（离线确定性校验）\",\n        f\"- **本次真实检索信源池**：{source_pool_cnt} 条去重 URL\",\n\
+          \        f\"- **正文去重引用链接**：{total_cited} 条\",\n        f\"- **白名单核验通过**：{verified_cnt} 条（核验率：**{rate_str}**）\",\n\
+          \    ]\n    if unverified:\n        lines.append(f\"- **未证实链接警示（{len(unverified)} 条，未出现在本次检索结果中，请人工复核）**：\")\n \
+          \       for u in unverified[:10]:\n            lines.append(f\"  - `{u}`\")\n    else:\n        if total_cited >\
+          \ 0:\n            lines.append(\"- **核验结论**：正文引用的全部链接均来自本次真实检索结果，未发现编造链接。\")\n        else:\n            lines.append(\"\
+          - **核验结论**：正文未引用外部链接（若因主题冷门无公开信源属正常诚实说明）。\")\n\n    audit_block = \"\\n\".join(lines)\n    final_report = report\
+          \ + audit_block\n    audit_summary = (\n        f\"信源池 {source_pool_cnt} 条 | 正文引用 {total_cited} 条 | \"\n       \
+          \ f\"核验通过 {verified_cnt} 条 | 核验率 {rate_str} | 未证实 {len(unverified)} 条\"\n    )\n    return {\n        \"final_report\"\
+          : final_report,\n        \"audit_summary\": audit_summary,\n    }\n"
+        variables:
+        - variable: report_text
+          value_selector:
+          - writer_llm
+          - text
+        - variable: urls_json
+          value_selector:
+          - agg_evidence
+          - urls_json
+          - output
+        outputs:
+          final_report:
+            type: string
+            children: null
+          audit_summary:
+            type: string
+            children: null
+    - id: agg_final
+      type: custom
+      position:
+        x: 8840
+        y: 280
+      positionAbsolute:
+        x: 8840
+        y: 280
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 220
+      data:
+        type: variable-aggregator
+        title: 汇合最终输出
+        desc: 统一汇合正常研究分支与空输入拦截分支的 3 个标准输出字段
+        version: '1'
+        output_type: string
+        variables:
+        - &id001
+          - citation_audit
+          - final_report
+        - - invalid_msg
+          - report
+        advanced_settings:
+          group_enabled: true
+          groups:
+          - groupId: grp-report-001
+            group_name: report
+            output_type: string
+            variables:
+            - *id001
+            - - invalid_msg
+              - report
+          - groupId: grp-audit-002
+            group_name: audit_summary
+            output_type: string
+            variables:
+            - - citation_audit
+              - audit_summary
+            - - invalid_msg
+              - audit_summary
+          - groupId: grp-plan-003
+            group_name: research_plan
+            output_type: string
+            variables:
+            - - parse_plan
+              - plan_markdown
+            - - invalid_msg
+              - research_plan
+    - id: end_node
+      type: custom
+      position:
+        x: 9160
+        y: 280
+      positionAbsolute:
+        x: 9160
+        y: 280
+      sourcePosition: right
+      targetPosition: left
+      width: 244
+      height: 140
+      data:
+        type: end
+        title: 结束输出
+        desc: 输出完整深度研究报告、引用审计摘要与研究计划
+        version: '1'
+        outputs:
+        - variable: report
+          value_type: string
+          value_selector:
+          - agg_final
+          - report
+          - output
+        - variable: audit_summary
+          value_type: string
+          value_selector:
+          - agg_final
+          - audit_summary
+          - output
+        - variable: research_plan
+          value_type: string
+          value_selector:
+          - agg_final
+          - research_plan
+          - output
+    edges:
+    - id: start-source-validate_input-target
+      source: start
+      sourceHandle: source
+      target: validate_input
+      targetHandle: target
+      type: custom
+      zIndex: 0
+      data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: start
+        targetType: code
+    - id: validate_input-source-if_valid-target
+      source: validate_input
+      sourceHandle: source
+      target: if_valid
+      targetHandle: target
+      type: custom
+      zIndex: 0
+      data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: code
+        targetType: if-else
+    - id: if_valid-false-invalid_msg-target
+      source: if_valid
+      sourceHandle: 'false'
+      target: invalid_msg
+      targetHandle: target
+      type: custom
+      zIndex: 0
+      data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: if-else
+        targetType: code
+    - id: if_valid-valid-get_time-target
+      source: if_valid
+      sourceHandle: valid
+      target: get_time
+      targetHandle: target
+      type: custom
+      zIndex: 0
+      data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: if-else
+        targetType: tool
+    - id: get_time-source-planner_llm-target
+      source: get_time
+      sourceHandle: source
+      target: planner_llm
+      targetHandle: target
+      type: custom
+      zIndex: 0
+      data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: tool
+        targetType: llm
+    - id: planner_llm-source-parse_plan-target
+      source: planner_llm
+      sourceHandle: source
+      target: parse_plan
+      targetHandle: target
+      type: custom
+      zIndex: 0
+      data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: llm
+        targetType: code
+    - id: iter_r1start-source-ddgo_r1-target
+      source: iter_r1start
+      sourceHandle: source
+      target: ddgo_r1
+      targetHandle: target
+      type: custom
+      zIndex: 1002
+      data:
+        isInIteration: true
+        isInLoop: false
+        sourceType: iteration-start
+        targetType: tool
+        iteration_id: iter_r1
+    - id: ddgo_r1-source-extract_r1-target
+      source: ddgo_r1
+      sourceHandle: source
+      target: extract_r1
+      targetHandle: target
+      type: custom
+      zIndex: 1002
+      data:
+        isInIteration: true
+        isInLoop: false
+        sourceType: tool
+        targetType: code
+        iteration_id: iter_r1
+    - id: extract_r1-source-if_url_r1-target
+      source: extract_r1
+      sourceHandle: source
+      target: if_url_r1
+      targetHandle: target
+      type: custom
+      zIndex: 1002
+      data:
+        isInIteration: true
+        isInLoop: false
+        sourceType: code
+        targetType: if-else
+        iteration_id: iter_r1
+    - id: if_url_r1-has_url-jina_r1-target
+      source: if_url_r1
+      sourceHandle: has_url
+      target: jina_r1
+      targetHandle: target
+      type: custom
+      zIndex: 1002
+      data:
+        isInIteration: true
+        isInLoop: false
+        sourceType: if-else
+        targetType: tool
+        iteration_id: iter_r1
+    - id: if_url_r1-false-empty_page_r1-target
+      source: if_url_r1
+      sourceHandle: 'false'
+      target: empty_page_r1
+      targetHandle: target
+      type: custom
+      zIndex: 1002
+      data:
+        isInIteration: true
+        isInLoop: false
+        sourceType: if-else
+        targetType: code
+        iteration_id: iter_r1
+    - id: jina_r1-source-agg_page_r1-target
+      source: jina_r1
+      sourceHandle: source
+      target: agg_page_r1
+      targetHandle: target
+      type: custom
+      zIndex: 1002
+      data:
+        isInIteration: true
+        isInLoop: false
+        sourceType: tool
+        targetType: variable-aggregator
+        iteration_id: iter_r1
+    - id: empty_page_r1-source-agg_page_r1-target
+      source: empty_page_r1
+      sourceHandle: source
+      target: agg_page_r1
+      targetHandle: target
+      type: custom
+      zIndex: 1002
+      data:
+        isInIteration: true
+        isInLoop: false
+        sourceType: code
+        targetType: variable-aggregator
+        iteration_id: iter_r1
+    - id: agg_page_r1-source-sum_r1-target
+      source: agg_page_r1
+      sourceHandle: source
+      target: sum_r1
+      targetHandle: target
+      type: custom
+      zIndex: 1002
+      data:
+        isInIteration: true
+        isInLoop: false
+        sourceType: variable-aggregator
+        targetType: llm
+        iteration_id: iter_r1
+    - id: sum_r1-source-pack_r1-target
+      source: sum_r1
+      sourceHandle: source
+      target: pack_r1
+      targetHandle: target
+      type: custom
+      zIndex: 1002
+      data:
+        isInIteration: true
+        isInLoop: false
+        sourceType: llm
+        targetType: code
+        iteration_id: iter_r1
+    - id: parse_plan-source-iter_r1-target
+      source: parse_plan
+      sourceHandle: source
+      target: iter_r1
+      targetHandle: target
+      type: custom
+      zIndex: 0
+      data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: code
+        targetType: iteration
+    - id: iter_r1-source-if_arxiv-target
+      source: iter_r1
+      sourceHandle: source
+      target: if_arxiv
+      targetHandle: target
+      type: custom
+      zIndex: 0
+      data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: iteration
+        targetType: if-else
+    - id: if_arxiv-enable_arxiv-arxiv_tool-target
+      source: if_arxiv
+      sourceHandle: enable_arxiv
+      target: arxiv_tool
+      targetHandle: target
+      type: custom
+      zIndex: 0
+      data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: if-else
+        targetType: tool
+    - id: if_arxiv-false-noop_arxiv-target
+      source: if_arxiv
+      sourceHandle: 'false'
+      target: noop_arxiv
+      targetHandle: target
+      type: custom
+      zIndex: 0
+      data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: if-else
+        targetType: code
+    - id: arxiv_tool-source-agg_arxiv-target
+      source: arxiv_tool
+      sourceHandle: source
+      target: agg_arxiv
+      targetHandle: target
+      type: custom
+      zIndex: 0
+      data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: tool
+        targetType: variable-aggregator
+    - id: noop_arxiv-source-agg_arxiv-target
+      source: noop_arxiv
+      sourceHandle: source
+      target: agg_arxiv
+      targetHandle: target
+      type: custom
+      zIndex: 0
+      data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: code
+        targetType: variable-aggregator
+    - id: agg_arxiv-source-merge_r1-target
+      source: agg_arxiv
+      sourceHandle: source
+      target: merge_r1
+      targetHandle: target
+      type: custom
+      zIndex: 0
+      data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: variable-aggregator
+        targetType: code
+    - id: merge_r1-source-if_deep-target
+      source: merge_r1
+      sourceHandle: source
+      target: if_deep
+      targetHandle: target
+      type: custom
+      zIndex: 0
+      data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: code
+        targetType: if-else
+    - id: if_deep-is_deep-gap_llm-target
+      source: if_deep
+      sourceHandle: is_deep
+      target: gap_llm
+      targetHandle: target
+      type: custom
+      zIndex: 0
+      data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: if-else
+        targetType: llm
+    - id: gap_llm-source-parse_gap-target
+      source: gap_llm
+      sourceHandle: source
+      target: parse_gap
+      targetHandle: target
+      type: custom
+      zIndex: 0
+      data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: llm
+        targetType: code
+    - id: iter_r2start-source-ddgo_r2-target
+      source: iter_r2start
+      sourceHandle: source
+      target: ddgo_r2
+      targetHandle: target
+      type: custom
+      zIndex: 1002
+      data:
+        isInIteration: true
+        isInLoop: false
+        sourceType: iteration-start
+        targetType: tool
+        iteration_id: iter_r2
+    - id: ddgo_r2-source-extract_r2-target
+      source: ddgo_r2
+      sourceHandle: source
+      target: extract_r2
+      targetHandle: target
+      type: custom
+      zIndex: 1002
+      data:
+        isInIteration: true
+        isInLoop: false
+        sourceType: tool
+        targetType: code
+        iteration_id: iter_r2
+    - id: extract_r2-source-if_url_r2-target
+      source: extract_r2
+      sourceHandle: source
+      target: if_url_r2
+      targetHandle: target
+      type: custom
+      zIndex: 1002
+      data:
+        isInIteration: true
+        isInLoop: false
+        sourceType: code
+        targetType: if-else
+        iteration_id: iter_r2
+    - id: if_url_r2-has_url-jina_r2-target
+      source: if_url_r2
+      sourceHandle: has_url
+      target: jina_r2
+      targetHandle: target
+      type: custom
+      zIndex: 1002
+      data:
+        isInIteration: true
+        isInLoop: false
+        sourceType: if-else
+        targetType: tool
+        iteration_id: iter_r2
+    - id: if_url_r2-false-empty_page_r2-target
+      source: if_url_r2
+      sourceHandle: 'false'
+      target: empty_page_r2
+      targetHandle: target
+      type: custom
+      zIndex: 1002
+      data:
+        isInIteration: true
+        isInLoop: false
+        sourceType: if-else
+        targetType: code
+        iteration_id: iter_r2
+    - id: jina_r2-source-agg_page_r2-target
+      source: jina_r2
+      sourceHandle: source
+      target: agg_page_r2
+      targetHandle: target
+      type: custom
+      zIndex: 1002
+      data:
+        isInIteration: true
+        isInLoop: false
+        sourceType: tool
+        targetType: variable-aggregator
+        iteration_id: iter_r2
+    - id: empty_page_r2-source-agg_page_r2-target
+      source: empty_page_r2
+      sourceHandle: source
+      target: agg_page_r2
+      targetHandle: target
+      type: custom
+      zIndex: 1002
+      data:
+        isInIteration: true
+        isInLoop: false
+        sourceType: code
+        targetType: variable-aggregator
+        iteration_id: iter_r2
+    - id: agg_page_r2-source-sum_r2-target
+      source: agg_page_r2
+      sourceHandle: source
+      target: sum_r2
+      targetHandle: target
+      type: custom
+      zIndex: 1002
+      data:
+        isInIteration: true
+        isInLoop: false
+        sourceType: variable-aggregator
+        targetType: llm
+        iteration_id: iter_r2
+    - id: sum_r2-source-pack_r2-target
+      source: sum_r2
+      sourceHandle: source
+      target: pack_r2
+      targetHandle: target
+      type: custom
+      zIndex: 1002
+      data:
+        isInIteration: true
+        isInLoop: false
+        sourceType: llm
+        targetType: code
+        iteration_id: iter_r2
+    - id: parse_gap-source-iter_r2-target
+      source: parse_gap
+      sourceHandle: source
+      target: iter_r2
+      targetHandle: target
+      type: custom
+      zIndex: 0
+      data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: code
+        targetType: iteration
+    - id: iter_r2-source-merge_all-target
+      source: iter_r2
+      sourceHandle: source
+      target: merge_all
+      targetHandle: target
+      type: custom
+      zIndex: 0
+      data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: iteration
+        targetType: code
+    - id: merge_all-source-agg_evidence-target
+      source: merge_all
+      sourceHandle: source
+      target: agg_evidence
+      targetHandle: target
+      type: custom
+      zIndex: 0
+      data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: code
+        targetType: variable-aggregator
+    - id: if_deep-false-agg_evidence-target
+      source: if_deep
+      sourceHandle: 'false'
+      target: agg_evidence
+      targetHandle: target
+      type: custom
+      zIndex: 0
+      data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: if-else
+        targetType: variable-aggregator
+    - id: agg_evidence-source-writer_llm-target
+      source: agg_evidence
+      sourceHandle: source
+      target: writer_llm
+      targetHandle: target
+      type: custom
+      zIndex: 0
+      data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: variable-aggregator
+        targetType: llm
+    - id: writer_llm-source-citation_audit-target
+      source: writer_llm
+      sourceHandle: source
+      target: citation_audit
+      targetHandle: target
+      type: custom
+      zIndex: 0
+      data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: llm
+        targetType: code
+    - id: citation_audit-source-agg_final-target
+      source: citation_audit
+      sourceHandle: source
+      target: agg_final
+      targetHandle: target
+      type: custom
+      zIndex: 0
+      data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: code
+        targetType: variable-aggregator
+    - id: invalid_msg-source-agg_final-target
+      source: invalid_msg
+      sourceHandle: source
+      target: agg_final
+      targetHandle: target
+      type: custom
+      zIndex: 0
+      data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: code
+        targetType: variable-aggregator
+    - id: agg_final-source-end_node-target
+      source: agg_final
+      sourceHandle: source
+      target: end_node
+      targetHandle: target
+      type: custom
+      zIndex: 0
+      data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: variable-aggregator
+        targetType: end
+  rag_pipeline_variables: []

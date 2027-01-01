@@ -35,15 +35,42 @@ flowchart LR
 
 ---
 
-## 三、本地快速启动
+## 三、项目目录结构
 
-### 1. 准备 `.env` 配置
+```text
+deep-research-wiki/
+├── dify/                        # Dify 41 节点工作流配置框架与可一键导入的脱敏 DSL
+│   ├── deep-research-agent.dsl.yml
+│   └── README.md                # 详细架构图、插件/模型配置与前后端接口契约
+├── backend/                     # FastAPI + SQLAlchemy 2.0 + MySQL 8.0 + 本地 Git Vault
+│   ├── schema.sql               # MySQL 8.0 5 表建库建表脚本（utf8mb4 + ngram 全文索引）
+│   ├── app/                     # 路由（SSE 代理/文件解析/Wiki CRUD）与核心服务层
+│   └── tests/                   # 后端核心单元与路由集成测试
+├── frontend/                    # React + Vite + TypeScript + Tailwind CSS 三栏工作台
+├── eval/                        # 10 题传统分块 RAG vs LLM Wiki 对比评测脚本
+├── .env.example                 # 环境变量模板
+└── start-dev.ps1                # Windows 一键并行启动前后端脚本
+```
+
+---
+
+## 四、本地快速启动
+
+### 1. 在你的 Dify 中一键导入并发布工作流
+本仓库不公开作者本机 Dify 密钥，而是提供了**已脱敏、可一键复现的完整 41 节点工作流蓝图** [`dify/deep-research-agent.dsl.yml`](dify/deep-research-agent.dsl.yml)。
+1. 在你自己的 Dify（本地 Docker 或云端版）中安装 3 个官方免 Key 插件（`duckduckgo`、`jina_tool`、`arxiv`）并配置任意大模型供应商与系统默认 LLM；
+2. 进入 Dify 工作室 → **「导入 DSL 文件」** → 选择 `dify/deep-research-agent.dsl.yml`（按需切换为自己的模型）；
+3. 点击 **「发布」**，并在左侧 **「访问 API」** 创建自己的 `DIFY_API_KEY`。
+
+> 完整 41 节点架构说明、模型替换清单、ArXiv 默认模型踩坑提醒及输入/输出契约详见：[`dify/README.md`](dify/README.md)。
+
+### 2. 准备 `.env` 配置
 将项目根目录 `.env.example` 复制为 `.env`，填入 3 项凭据（`.env` 已在 `.gitignore` 中忽略，切勿提交）：
 - `MYSQL_HOST` / `MYSQL_PORT` / `MYSQL_USER` / `MYSQL_PASSWORD`：本地或远程 MySQL 8.0 连接信息（后端启动时会自动建库建表并同步初始 Wiki 页面）；
-- `DIFY_BASE_URL` / `DIFY_API_KEY`：Dify 工作流的 Service API 地址与密钥；
+- `DIFY_BASE_URL` / `DIFY_API_KEY`：上一步你在自己 Dify 中发布的 Service API 地址与密钥；
 - `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`：OpenAI 兼容接口密钥（留空时 Compile 与 Lint 会显式降级为确定性规则模式）。
 
-### 2. 启动前后端
+### 3. 启动前后端
 ```powershell
 # Windows 一键并行启动（自动拉起后端 8000 与前端 5173）
 .\start-dev.ps1
@@ -56,7 +83,7 @@ cd frontend && pnpm dev
 
 ---
 
-## 四、测试与对比评测
+## 五、测试与对比评测
 
 ```powershell
 # 1. 后端核心单测与接口集成测试
