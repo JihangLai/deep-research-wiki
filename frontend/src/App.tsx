@@ -36,6 +36,7 @@ export default function App() {
   const [activeRun, setActiveRun] = useState<ResearchRunDetail | null>(null);
 
   const [topic, setTopic] = useState('');
+  const [formResetSeed, setFormResetSeed] = useState(0);
   const [streaming, setStreaming] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [liveEvents, setLiveEvents] = useState<ResearchEventItem[]>([]);
@@ -415,6 +416,7 @@ export default function App() {
             setTopic('');
             setCompilePreview(null);
             setStreamError(null);
+            setFormResetSeed((n) => n + 1);
           }}
           onNewWikiPage={() => {
             setCreatingWiki(true);
@@ -428,6 +430,7 @@ export default function App() {
           {activeTab === 'research' && (
             <ResearchPanel
               topic={topic}
+              resetSeed={formResetSeed}
               onTopicChange={setTopic}
               activeRun={activeRun}
               liveEvents={liveEvents}

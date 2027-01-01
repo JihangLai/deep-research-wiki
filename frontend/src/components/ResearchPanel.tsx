@@ -26,6 +26,7 @@ import { MarkdownRenderer } from './MarkdownRenderer';
 
 interface ResearchPanelProps {
   topic: string;
+  resetSeed: number;
   onTopicChange: (val: string) => void;
   activeRun: ResearchRunDetail | null;
   liveEvents: ResearchEventItem[];
@@ -54,6 +55,7 @@ function formatBytes(bytes: number): string {
 
 export function ResearchPanel({
   topic,
+  resetSeed,
   onTopicChange,
   activeRun,
   liveEvents,
@@ -76,6 +78,15 @@ export function ResearchPanel({
   const [dragActive, setDragActive] = useState(false);
   const [expandedAttId, setExpandedAttId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (resetSeed === 0) return;
+    setAttachments([]);
+    setExtraReq('');
+    setUploadError(null);
+    setExpandedAttId(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  }, [resetSeed]);
 
   useEffect(() => {
     const t = topic.trim();
