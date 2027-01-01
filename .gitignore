@@ -1,11 +1,30 @@
+# 环境变量与密钥（仅保留模板）
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# 本地知识库数据与本地测试数据库
 vault/
+*.db
+*.sqlite
+*.sqlite3
+*.log
+
+# Python / 后端缓存
 __pycache__/
 *.pyc
 .pytest_cache/
 backend/.venv/
+
+# Node / 前端缓存与构建产物
 frontend/node_modules/
 frontend/dist/
 *.tsbuildinfo
+
+# 编辑器与系统文件
+.vscode/
+.idea/
 .DS_Store
 Thumbs.db

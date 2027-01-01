@@ -2,7 +2,7 @@
 传统分块 RAG（固定切片 + BM25）vs LLM Wiki（目录索引路由 + [[双链]] 一跳扩展）
 小规模 10 题确定性对比评测脚本（零外部 API 依赖，可直接复现量化指标）。
 
-运行方式（在 D:\\deep-research-wiki 下）：
+运行方式（在项目根目录下）：
     uv run --directory backend python ../eval/benchmark_rag_vs_wiki.py
 """
 from __future__ import annotations
