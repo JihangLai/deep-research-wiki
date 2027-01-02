@@ -1,14 +1,26 @@
 import { useEffect, useMemo, useRef } from 'react';
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
-import mermaid from 'mermaid';
 
-mermaid.initialize({
-  startOnLoad: false,
-  theme: 'neutral',
-  securityLevel: 'strict',
-  fontFamily: 'PingFang SC, Microsoft YaHei, sans-serif',
-});
+let mermaidModulePromise: Promise<typeof import('mermaid')> | null = null;
+let mermaidInitialized = false;
+
+async function getMermaid() {
+  if (!mermaidModulePromise) {
+    mermaidModulePromise = import('mermaid');
+  }
+  const mod = await mermaidModulePromise;
+  if (!mermaidInitialized) {
+    mod.default.initialize({
+      startOnLoad: false,
+      theme: 'neutral',
+      securityLevel: 'strict',
+      fontFamily: 'Plus Jakarta Sans, PingFang SC, Microsoft YaHei, sans-serif',
+    });
+    mermaidInitialized = true;
+  }
+  return mod.default;
+}
 
 interface MarkdownRendererProps {
   content: string;
@@ -34,7 +46,7 @@ function slugifyClient(text: string): string {
   );
 }
 
-/** 轻量预处理：保留代码块不变，仅把正文里的 [[target|label]] 转换为可交互按钮标记 */
+/** 轻量预处理：保留代码块不变，仅把正文里的 [[target|label]] 转换为可交互知识芯片 */
 function preprocessWikiLinks(md: string, brokenSlugs?: Set<string>): string {
   const parts = md.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
   return parts
@@ -46,8 +58,8 @@ function preprocessWikiLinks(md: string, brokenSlugs?: Set<string>): string {
         const text = (label || cleanTarget).trim();
         const isBroken = brokenSlugs?.has(slug);
         const cls = isBroken
-          ? 'inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 border-dashed text-xs font-medium hover:bg-rose-100 cursor-pointer no-underline'
-          : 'inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200 text-xs font-medium hover:bg-blue-100 cursor-pointer no-underline';
+          ? 'inline-flex items-center gap-1 px-2 py-0.5 mx-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 border-dashed text-xs font-medium hover:bg-rose-100 transition cursor-pointer no-underline align-baseline'
+          : 'inline-flex items-center gap-1 px-2 py-0.5 mx-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200/80 text-xs font-medium hover:bg-blue-100 transition cursor-pointer no-underline align-baseline';
         return `<button type="button" data-wiki-slug="${escapeHtml(slug)}" data-wiki-label="${escapeHtml(text)}" class="${cls}">${escapeHtml(text)}${isBroken ? ' ?' : ''}</button>`;
       });
     })
@@ -79,23 +91,40 @@ export function MarkdownRenderer({ content, onWikiLinkClick, brokenSlugs }: Mark
     });
 
     const codeBlocks = el.querySelectorAll('pre > code.language-mermaid');
-    codeBlocks.forEach((codeEl, idx) => {
-      const pre = codeEl.parentElement;
-      if (!pre) return;
-      const source = codeEl.textContent || '';
-      const wrapper = document.createElement('div');
-      wrapper.className = 'my-4 p-3 bg-white border border-stone-200 rounded-lg overflow-x-auto flex justify-center';
-      const id = `mermaid-svg-${Date.now()}-${idx}`;
-      mermaid
-        .render(id, source)
-        .then(({ svg }) => {
-          wrapper.innerHTML = svg;
-          pre.replaceWith(wrapper);
-        })
-        .catch(() => {
-          // 图表语法异常时保留原代码块不崩溃
+    if (codeBlocks.length === 0) return;
+
+    let cancelled = false;
+    getMermaid()
+      .then((mermaid) => {
+        if (cancelled) return;
+        codeBlocks.forEach((codeEl, idx) => {
+          const pre = codeEl.parentElement;
+          if (!pre) return;
+          const source = codeEl.textContent || '';
+          const wrapper = document.createElement('div');
+          wrapper.className =
+            'my-5 p-4 bg-[#F8FAFC] border border-[#E4E7EC] rounded-xl overflow-x-auto flex justify-center';
+          const id = `mermaid-svg-${Date.now()}-${idx}`;
+          mermaid
+            .render(id, source)
+            .then(({ svg }) => {
+              if (!cancelled) {
+                wrapper.innerHTML = svg;
+                pre.replaceWith(wrapper);
+              }
+            })
+            .catch(() => {
+              // 图表语法异常时保留原代码块不崩溃
+            });
         });
-    });
+      })
+      .catch(() => {
+        // 动态加载失败时静默降级为原始代码块
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [html]);
 
   const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {

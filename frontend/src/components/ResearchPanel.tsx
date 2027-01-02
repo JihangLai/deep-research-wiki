@@ -2,17 +2,22 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
-  BookMarked,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Copy,
   Download,
-  FileCode2,
   FileText,
-  Layers,
+  GitCompare,
+  GitMerge,
   Loader2,
   Paperclip,
   Play,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
   Square,
-  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -33,6 +38,7 @@ interface ResearchPanelProps {
   streaming: boolean;
   streamError: string | null;
   liveMatchedTitles: string[];
+  compilingPreview: boolean;
   onStartResearch: (params: {
     topic: string;
     mode: 'fast' | 'deep';
@@ -43,9 +49,19 @@ interface ResearchPanelProps {
   }) => void;
   onAbortResearch: () => void;
   onOpenWiki: (slug: string) => void;
+  onPreviewCompile: (runId: string) => void;
+  onOpenAuditDrawer: () => void;
+  onMatchedSlugsChange: (slugs: string[]) => void;
+  suggestedTopics?: Array<{ label: string; topic: string; fromLint?: boolean }>;
 }
 
-const ACCEPTED_FILE_TYPES = '.pdf,.docx,.md,.markdown,.txt,.csv,.tsv,.json,.yaml,.yml,.py,.ts,.tsx,.js,.jsx,.java,.go,.rs,.sql,.html,.xml';
+const DEFAULT_SUGGESTIONS: Array<{ label: string; topic: string; fromLint?: boolean }> = [
+  { label: '混合检索与 Reranker 选型', topic: '对比 BM25 + 向量混合检索与主流 Reranker 模型在生产 RAG 中的选型' },
+  { label: 'Embedding 模型多语言基准', topic: '对比主流中英文开源 Embedding 模型在长文档切块检索中的精度与成本' },
+];
+
+const ACCEPTED_FILE_TYPES =
+  '.pdf,.docx,.md,.markdown,.txt,.csv,.tsv,.json,.yaml,.yml,.py,.ts,.tsx,.js,.jsx,.java,.go,.rs,.sql,.html,.xml';
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -62,16 +78,24 @@ export function ResearchPanel({
   streaming,
   streamError,
   liveMatchedTitles,
+  compilingPreview,
   onStartResearch,
   onAbortResearch,
   onOpenWiki,
+  onPreviewCompile,
+  onOpenAuditDrawer,
+  onMatchedSlugsChange,
+  suggestedTopics = [],
 }: ResearchPanelProps) {
   const [mode, setMode] = useState<'fast' | 'deep'>('fast');
   const [includeArxiv, setIncludeArxiv] = useState(false);
   const [useWikiContext, setUseWikiContext] = useState(true);
   const [extraReq, setExtraReq] = useState('');
+  const [showExtraReq, setShowExtraReq] = useState(false);
   const [previewLookup, setPreviewLookup] = useState<WikiContextLookup | null>(null);
-  const [viewMode, setViewMode] = useState<'report' | 'plan' | 'raw'>('report');
+  const [viewMode, setViewMode] = useState<'report' | 'plan' | 'context' | 'raw'>('report');
+  const [copied, setCopied] = useState(false);
+  const [traceExpanded, setTraceExpanded] = useState(false);
   const [attachments, setAttachments] = useState<UploadedAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -83,6 +107,7 @@ export function ResearchPanel({
     if (resetSeed === 0) return;
     setAttachments([]);
     setExtraReq('');
+    setShowExtraReq(false);
     setUploadError(null);
     setExpandedAttId(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
@@ -92,16 +117,23 @@ export function ResearchPanel({
     const t = topic.trim();
     if (!useWikiContext || t.length < 2) {
       setPreviewLookup(null);
+      onMatchedSlugsChange([]);
       return;
     }
     const timer = setTimeout(() => {
       api
         .lookupWikiContext(t)
-        .then((res) => setPreviewLookup(res))
-        .catch(() => setPreviewLookup(null));
+        .then((res) => {
+          setPreviewLookup(res);
+          onMatchedSlugsChange(res.matched_slugs || []);
+        })
+        .catch(() => {
+          setPreviewLookup(null);
+          onMatchedSlugsChange([]);
+        });
     }, 350);
     return () => clearTimeout(timer);
-  }, [topic, useWikiContext]);
+  }, [topic, useWikiContext, onMatchedSlugsChange]);
 
   const eventsToShow = streaming ? liveEvents : activeRun?.events || [];
 
@@ -110,7 +142,7 @@ export function ResearchPanel({
     if (incoming.length === 0) return;
     const remain = 5 - attachments.length;
     if (remain <= 0) {
-      setUploadError('单次研究最多附加 5 个本地文件，请先移除不需要的文件');
+      setUploadError('最多附加 5 个文件');
       return;
     }
     const batch = incoming.slice(0, remain);
@@ -135,6 +167,7 @@ export function ResearchPanel({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (topic.trim().length < 2 || streaming) return;
+    setTraceExpanded(true);
     onStartResearch({
       topic: topic.trim(),
       mode,
@@ -145,156 +178,86 @@ export function ResearchPanel({
     });
   };
 
+  const handleCopyActiveView = async () => {
+    if (!activeRun) return;
+    const text =
+      viewMode === 'plan'
+        ? activeRun.research_plan || ''
+        : viewMode === 'context'
+        ? activeRun.wiki_context_preview || ''
+        : activeRun.report_markdown || '';
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // 浏览器剪贴板受限时静默忽略
+    }
+  };
+
+  const quickChips = (suggestedTopics.length > 0 ? suggestedTopics : DEFAULT_SUGGESTIONS).slice(0, 3);
+
+  const retrievalBadge =
+    previewLookup?.retrieval_mode === 'hybrid_rrf'
+      ? 'RRF'
+      : previewLookup?.retrieval_mode === 'milvus_only'
+      ? 'Milvus'
+      : 'MySQL';
+
   return (
-    <div className="max-w-4xl mx-auto p-6 space-y-5">
-      {/* 研究发起表单 */}
-      <form onSubmit={handleSubmit} className="bg-white border border-stone-300 rounded-xl p-5 shadow-xs space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-base font-bold text-stone-900">深度研究台（Dify 41 节点工作流 + LLM Wiki 增量注入）</h2>
-            <p className="text-xs text-stone-600 mt-0.5">
-              自动读取本地 Wiki 已有知识，并支持导入本地 PDF/Word/Markdown/代码资料作为研究上下文注入规划与主笔节点。
-            </p>
-          </div>
-        </div>
+    <div className="max-w-3xl mx-auto px-7 py-8 space-y-6 animate-fade-up">
+      {/* 极简研究输入卡片（整卡支持拖拽上传文件） */}
+      <form
+        onSubmit={handleSubmit}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragActive(true);
+        }}
+        onDragLeave={() => setDragActive(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragActive(false);
+          if (e.dataTransfer.files?.length) {
+            handleFilesSelected(e.dataTransfer.files);
+          }
+        }}
+        className={`rounded-2xl bg-white border p-6 editorial-shadow space-y-4 transition ${
+          dragActive ? 'border-[#2563EB] bg-[#EFF6FF]/40 ring-4 ring-[#2563EB]/10' : 'border-[#E4E7EC]'
+        }`}
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept={ACCEPTED_FILE_TYPES}
+          onChange={(e) => e.target.files && handleFilesSelected(e.target.files)}
+          className="hidden"
+        />
 
-        <div>
-          <textarea
-            value={topic}
-            onChange={(e) => onTopicChange(e.target.value)}
-            rows={2}
-            placeholder="输入研究主题，例如：对比 Qdrant 和 pgvector 在 2026 年的混合检索最新进展"
-            className="w-full px-3.5 py-2.5 text-sm text-stone-900 placeholder:text-stone-500 border border-stone-300 rounded-lg bg-[#FAF9F5] focus:bg-white focus:outline-none focus:border-blue-600 resize-none"
-          />
-        </div>
+        {/* 清晰无衬线主标题输入 */}
+        <input
+          type="text"
+          value={topic}
+          onChange={(e) => onTopicChange(e.target.value)}
+          aria-label="研究主题"
+          placeholder="输入研究主题，或拖拽 PDF / Markdown 至此..."
+          className="w-full bg-transparent border-0 border-b border-[#E4E7EC] pb-2.5 px-0 font-headline text-xl font-semibold text-[#111827] placeholder:text-[#94A3B8] placeholder:font-normal focus:outline-none focus:border-[#2563EB] transition"
+        />
 
-        {/* 本地参考文件导入区（支持拖拽与多选） */}
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragActive(true);
-          }}
-          onDragLeave={() => setDragActive(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setDragActive(false);
-            if (e.dataTransfer.files?.length) {
-              handleFilesSelected(e.dataTransfer.files);
-            }
-          }}
-          className={`rounded-lg border border-dashed px-3.5 py-2.5 transition ${
-            dragActive
-              ? 'border-blue-600 bg-blue-50/70'
-              : 'border-stone-300 bg-stone-50/80 hover:border-stone-400'
-          }`}
-        >
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            accept={ACCEPTED_FILE_TYPES}
-            onChange={(e) => e.target.files && handleFilesSelected(e.target.files)}
-            className="hidden"
-          />
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs text-stone-700">
-              <Paperclip className="w-3.5 h-3.5 text-blue-700 shrink-0" />
-              <span>
-                <strong>导入本地参考文件</strong>（可选，最多 5 个，单文件 ≤ 10MB）：支持 PDF、DOCX、MD、TXT、CSV、JSON 及代码，自动归档至 <code>/raw/uploads</code>
-              </span>
-            </div>
-            <button
-              type="button"
-              disabled={uploading || attachments.length >= 5}
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-white border border-stone-300 text-xs font-medium text-stone-800 hover:bg-stone-100 disabled:opacity-50 cursor-pointer shrink-0"
-            >
-              {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-700" /> : <Upload className="w-3.5 h-3.5 text-blue-700" />}
-              {uploading ? '解析归档中...' : '选择本地文件 / 拖拽至此'}
-            </button>
-          </div>
-
-          {uploadError && (
-            <div className="mt-2 text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded px-2.5 py-1.5">
-              {uploadError}
-            </div>
-          )}
-
-          {attachments.length > 0 && (
-            <div className="mt-2.5 space-y-1.5">
-              {attachments.map((att) => {
-                const expanded = expandedAttId === att.id;
-                return (
-                  <div key={att.id} className="bg-white border border-stone-300 rounded-md px-2.5 py-1.5 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setExpandedAttId(expanded ? null : att.id)}
-                        className="flex items-center gap-2 min-w-0 text-left cursor-pointer hover:text-blue-800"
-                      >
-                        <FileText className="w-3.5 h-3.5 text-blue-700 shrink-0" />
-                        <span className="font-medium text-stone-900 truncate">{att.filename}</span>
-                        <span className="text-[11px] text-stone-600 shrink-0">
-                          {formatBytes(att.size_bytes)} · {att.char_count} 字
-                        </span>
-                        {att.milvus_indexed && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 shrink-0">
-                            {att.dedup_hit ? `Milvus 缓存 ${att.chunk_count} 块` : `Milvus ${att.chunk_count} 块`}
-                          </span>
-                        )}
-                      </button>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {!topic.trim() && (
-                          <button
-                            type="button"
-                            onClick={() => onTopicChange(`基于《${att.filename.replace(/\.[^.]+$/, '')}》进行深度分析与最新技术进展对比`)}
-                            className="px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200 text-[11px] hover:bg-blue-100 cursor-pointer"
-                          >
-                            按此文件生成主题
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveAttachment(att.id)}
-                          title="移除此文件"
-                          className="p-0.5 rounded text-stone-500 hover:text-rose-700 hover:bg-rose-50 cursor-pointer"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                    {expanded && (
-                      <div className="mt-1.5 pt-1.5 border-t border-stone-200 text-[11px] text-stone-600 leading-relaxed whitespace-pre-wrap max-h-28 overflow-y-auto font-mono bg-stone-50 p-2 rounded">
-                        {att.excerpt.slice(0, 600)}
-                        {att.excerpt.length > 600 ? '\n...(已截断预览)' : ''}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* 研究前命中的 Wiki 上下文预览条 */}
+        {/* 仅在命中 Wiki 时轻巧浮现 */}
         {useWikiContext && previewLookup && previewLookup.matched_slugs.length > 0 && (
-          <div className="px-3 py-2 rounded-lg bg-blue-50/70 border border-blue-200 flex flex-wrap items-center gap-2 text-xs text-blue-900">
-            <span className="inline-flex items-center gap-1 font-medium">
-              <BookMarked className="w-3.5 h-3.5 text-blue-700" />
-              研究前将自动注入 {previewLookup.matched_slugs.length} 篇已有 Wiki（
-              {previewLookup.retrieval_mode === 'hybrid_rrf'
-                ? 'MySQL + Milvus RRF 融合'
-                : previewLookup.retrieval_mode === 'milvus_only'
-                ? 'Milvus 语义召回'
-                : 'MySQL 词法召回'}
-              ）：
+          <div className="flex items-center gap-2 flex-wrap text-xs">
+            <span className="inline-flex items-center gap-1 text-[#2563EB] font-medium">
+              <GitMerge className="w-3.5 h-3.5" />
+              关联 Wiki ({retrievalBadge})
             </span>
             {previewLookup.matched_slugs.map((slug, i) => (
               <button
                 key={slug}
                 type="button"
                 onClick={() => onOpenWiki(slug)}
-                className="px-2 py-0.5 rounded bg-white border border-blue-200 text-blue-800 hover:bg-blue-100 cursor-pointer"
+                className="px-2.5 py-0.5 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1E40AF] text-[11px] font-medium hover:bg-[#DBEAFE] transition cursor-pointer"
               >
                 {previewLookup.matched_titles[i] || slug}
               </button>
@@ -302,199 +265,364 @@ export function ResearchPanel({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-          <div className="flex flex-wrap items-center gap-3 text-xs">
-            <div className="inline-flex rounded-md border border-stone-300 p-0.5 bg-stone-100">
-              <button
-                type="button"
-                onClick={() => setMode('fast')}
-                className={`px-2.5 py-1 rounded cursor-pointer font-medium ${
-                  mode === 'fast' ? 'bg-white text-stone-900 shadow-2xs' : 'text-stone-600'
-                }`}
-              >
-                快速模式（1轮）
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode('deep')}
-                className={`px-2.5 py-1 rounded cursor-pointer font-medium ${
-                  mode === 'deep' ? 'bg-white text-stone-900 shadow-2xs' : 'text-stone-600'
-                }`}
-              >
-                深度模式（2轮缺口补查）
-              </button>
-            </div>
-
-            <label className="inline-flex items-center gap-1.5 text-stone-700 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={includeArxiv}
-                onChange={(e) => setIncludeArxiv(e.target.checked)}
-                className="accent-blue-700"
-              />
-              补查 ArXiv 学术论文
-            </label>
-
-            <label className="inline-flex items-center gap-1.5 text-stone-700 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={useWikiContext}
-                onChange={(e) => setUseWikiContext(e.target.checked)}
-                className="accent-blue-700"
-              />
-              注入本地 Wiki 上下文
-            </label>
+        {uploadError && (
+          <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-1.5">
+            {uploadError}
           </div>
+        )}
 
-          <div className="flex items-center gap-2">
-            {streaming ? (
-              <button
-                type="button"
-                onClick={onAbortResearch}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-rose-600 text-white text-xs font-medium hover:bg-rose-700 cursor-pointer"
-              >
-                <Square className="w-3.5 h-3.5" />
-                中止研究
-              </button>
-            ) : (
-              <button
-                type="submit"
-                disabled={topic.trim().length < 2 || uploading}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1E40AF] text-white text-xs font-medium hover:bg-[#1E3A8A] disabled:bg-stone-300 disabled:text-stone-600 cursor-pointer"
-              >
-                <Play className="w-3.5 h-3.5" />
-                启动深度研究
-              </button>
-            )}
-          </div>
-        </div>
-
-        <input
-          value={extraReq}
-          onChange={(e) => setExtraReq(e.target.value)}
-          placeholder="可选补充要求：如重点关注吞吐量基准、生产踩坑或与旧 Wiki / 导入文件的差异"
-          className="w-full px-3 py-1.5 text-xs text-stone-900 placeholder:text-stone-500 border border-stone-300 rounded-md focus:outline-none focus:border-blue-500"
-        />
-      </form>
-
-      {/* 错误告警 */}
-      {(streamError || activeRun?.error_message) && (
-        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2.5">
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
-          <div>
-            <div className="font-semibold mb-0.5">研究执行中断或服务未就绪</div>
-            <div className="whitespace-pre-wrap">{streamError || activeRun?.error_message}</div>
-          </div>
-        </div>
-      )}
-
-      {/* 实时 SSE 节点执行时间轴 / 历史回放 */}
-      {(streaming || eventsToShow.length > 0) && (
-        <div className="bg-white border border-stone-200 rounded-xl p-4 shadow-xs">
-          <div className="flex items-center justify-between mb-3">
-            <div className="text-xs font-semibold text-stone-700 flex items-center gap-1.5">
-              {streaming ? (
-                <Loader2 className="w-3.5 h-3.5 text-blue-700 animate-spin" />
-              ) : (
-                <Activity className="w-3.5 h-3.5 text-emerald-700" />
-              )}
-              Dify 工作流节点执行轨迹（{eventsToShow.length} 条事件）
-            </div>
-            {streaming && liveMatchedTitles.length > 0 && (
-              <span className="text-[11px] text-blue-700">
-                已注入 Wiki：{liveMatchedTitles.join('、')}
-              </span>
-            )}
-          </div>
-
-          <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
-            {eventsToShow.map((ev, idx) => {
-              const isFinished = ev.event_type.includes('finished') || ev.event_type.includes('completed');
+        {attachments.length > 0 && (
+          <div className="space-y-1.5">
+            {attachments.map((att) => {
+              const expanded = expandedAttId === att.id;
               return (
                 <div
-                  key={`${ev.id}-${idx}`}
-                  className="flex items-center justify-between px-2.5 py-1.5 rounded-md bg-stone-50 text-xs"
+                  key={att.id}
+                  className="bg-[#F8FAFC] border border-[#E4E7EC] rounded-xl px-3 py-1.5 text-xs"
                 >
-                  <div className="flex items-center gap-2 min-w-0">
-                    {isFinished ? (
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    ) : (
-                      <Loader2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                    )}
-                    <span className="font-medium text-stone-800 truncate">{ev.node_title || ev.node_id}</span>
-                    {ev.node_type && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-stone-200/70 text-stone-600">
-                        {ev.node_type}
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setExpandedAttId(expanded ? null : att.id)}
+                      className="flex items-center gap-2 min-w-0 text-left cursor-pointer hover:text-[#2563EB]"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                      <span className="font-medium text-[#111827] truncate">{att.filename}</span>
+                      <span className="font-mono-num text-[11px] text-[#64748B] shrink-0">
+                        {formatBytes(att.size_bytes)}
                       </span>
-                    )}
+                      {att.milvus_indexed && (
+                        <span className="font-mono-num text-[10px] px-1.5 py-0.5 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] shrink-0">
+                          {att.chunk_count} 块
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveAttachment(att.id)}
+                      title="移除"
+                      className="p-0.5 rounded text-[#94A3B8] hover:text-rose-600 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
                   </div>
-                  <div className="text-[11px] text-stone-500 font-mono shrink-0">
-                    {ev.elapsed_ms > 0 ? `${(ev.elapsed_ms / 1000).toFixed(2)}s` : ev.status || ''}
-                  </div>
+                  {expanded && (
+                    <div className="mt-1.5 pt-1.5 border-t border-[#E4E7EC] text-[11px] text-[#4B5563] whitespace-pre-wrap max-h-24 overflow-y-auto font-mono-num">
+                      {att.excerpt.slice(0, 500)}
+                    </div>
+                  )}
                 </div>
               );
             })}
           </div>
-        </div>
-      )}
+        )}
 
-      {/* 完整研报卡片 */}
-      {activeRun && activeRun.report_markdown && (
-        <div className="bg-white border border-stone-200 rounded-xl shadow-xs overflow-hidden">
-          <div className="px-5 py-3 border-b border-stone-200 bg-stone-50/70 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
+        {showExtraReq && (
+          <input
+            value={extraReq}
+            onChange={(e) => setExtraReq(e.target.value)}
+            placeholder="补充要求（如侧重基准数据、工程踩坑）"
+            className="w-full px-3 py-1.5 text-xs text-[#111827] placeholder:text-[#94A3B8] border border-[#E4E7EC] rounded-lg bg-[#F8FAFC] focus:bg-white focus:outline-none focus:border-[#2563EB]"
+          />
+        )}
+
+        {/* 极简工具栏 */}
+        <div className="flex items-center justify-between pt-1.5 flex-wrap gap-3">
+          <div className="flex items-center gap-3 flex-wrap text-xs">
+            <button
+              type="button"
+              disabled={uploading || attachments.length >= 5}
+              onClick={() => fileInputRef.current?.click()}
+              title="附加本地参考文件（PDF / DOCX / MD / 代码）"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#E4E7EC] bg-[#F8FAFC] text-[#374151] hover:bg-[#F1F5F9] disabled:opacity-50 transition cursor-pointer"
+            >
+              {uploading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2563EB]" />
+              ) : (
+                <Paperclip className="w-3.5 h-3.5 text-[#2563EB]" />
+              )}
+              <span>{uploading ? '解析中' : '附件'}</span>
+            </button>
+
+            <div className="inline-flex rounded-lg bg-[#F1F5F9] p-0.5 border border-[#E4E7EC]">
               <button
-                onClick={() => setViewMode('report')}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium cursor-pointer ${
-                  viewMode === 'report' ? 'bg-stone-900 text-white' : 'text-stone-600 hover:bg-stone-200/60'
+                type="button"
+                onClick={() => setMode('fast')}
+                className={`px-2.5 py-0.5 rounded-md transition cursor-pointer ${
+                  mode === 'fast' ? 'bg-white text-[#111827] font-semibold shadow-2xs' : 'text-[#64748B]'
                 }`}
               >
-                <FileText className="w-3.5 h-3.5" />
-                研报正文
+                快速
               </button>
               <button
-                onClick={() => setViewMode('plan')}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium cursor-pointer ${
-                  viewMode === 'plan' ? 'bg-stone-900 text-white' : 'text-stone-600 hover:bg-stone-200/60'
+                type="button"
+                onClick={() => setMode('deep')}
+                className={`px-2.5 py-0.5 rounded-md transition cursor-pointer ${
+                  mode === 'deep' ? 'bg-white text-[#111827] font-semibold shadow-2xs' : 'text-[#64748B]'
                 }`}
               >
-                <Layers className="w-3.5 h-3.5" />
-                研究规划
-              </button>
-              <button
-                onClick={() => setViewMode('raw')}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium cursor-pointer ${
-                  viewMode === 'raw' ? 'bg-stone-900 text-white' : 'text-stone-600 hover:bg-stone-200/60'
-                }`}
-              >
-                <FileCode2 className="w-3.5 h-3.5" />
-                Markdown 原文
+                深度
               </button>
             </div>
 
+            <label className="inline-flex items-center gap-1 text-[#4B5563] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={includeArxiv}
+                onChange={(e) => setIncludeArxiv(e.target.checked)}
+                className="accent-[#2563EB] w-3.5 h-3.5"
+              />
+              ArXiv
+            </label>
+
+            <label className="inline-flex items-center gap-1 text-[#4B5563] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={useWikiContext}
+                onChange={(e) => setUseWikiContext(e.target.checked)}
+                className="accent-[#2563EB] w-3.5 h-3.5"
+              />
+              Wiki 上下文
+            </label>
+
+            <button
+              type="button"
+              onClick={() => setShowExtraReq((v) => !v)}
+              title="补充要求"
+              className={`p-1.5 rounded-lg transition cursor-pointer ${
+                showExtraReq || extraReq
+                  ? 'bg-[#EFF6FF] text-[#2563EB]'
+                  : 'text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#111827]'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {streaming ? (
+            <button
+              type="button"
+              onClick={onAbortResearch}
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700 transition cursor-pointer"
+            >
+              <Square className="w-3 h-3 fill-current" />
+              停止
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={topic.trim().length < 2 || uploading}
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#2563EB] text-white text-xs font-semibold hover:bg-[#1D4ED8] disabled:bg-[#E2E8F0] disabled:text-[#94A3B8] transition cursor-pointer shadow-2xs"
+            >
+              <Play className="w-3 h-3 fill-current" />
+              开始研究
+            </button>
+          )}
+        </div>
+      </form>
+
+      {/* 仅空态时展示极轻快捷研究建议（优先来自 Lint 体检盲区） */}
+      {!activeRun && !streaming && topic.trim().length === 0 && quickChips.length > 0 && (
+        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+          {quickChips.map((item) => (
+            <button
+              key={item.topic}
+              type="button"
+              onClick={() => onTopicChange(item.topic)}
+              title={item.topic}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-[#E4E7EC] text-xs text-[#4B5563] hover:border-[#BFDBFE] hover:bg-[#EFF6FF] hover:text-[#1D4ED8] transition cursor-pointer shadow-2xs"
+            >
+              <Sparkles className={`w-3 h-3 ${item.fromLint ? 'text-amber-500' : 'text-[#2563EB]'}`} />
+              <span className="max-w-[220px] truncate">{item.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* 错误提示 */}
+      {(streamError || activeRun?.error_message) && (
+        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+          <div className="whitespace-pre-wrap">{streamError || activeRun?.error_message}</div>
+        </div>
+      )}
+
+      {/* 默认折叠的执行轨迹 */}
+      {(streaming || eventsToShow.length > 0) && (
+        <div className="rounded-xl bg-white border border-[#E4E7EC] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setTraceExpanded((v) => !v)}
+            className="w-full px-4 py-2.5 bg-[#F8FAFC] flex items-center justify-between gap-2 text-xs cursor-pointer hover:bg-[#F1F5F9] transition"
+          >
+            <div className="flex items-center gap-2 font-medium text-[#111827]">
+              {streaming ? (
+                <Loader2 className="w-3.5 h-3.5 text-[#2563EB] animate-spin" />
+              ) : (
+                <Activity className="w-3.5 h-3.5 text-emerald-600" />
+              )}
+              <span>{streaming ? '执行中' : '执行轨迹'}</span>
+              <span className="font-mono-num text-[11px] text-[#64748B]">
+                · {eventsToShow.length} 步
+              </span>
+              {streaming && liveMatchedTitles.length > 0 && (
+                <span className="text-[11px] text-[#2563EB] truncate max-w-xs">
+                  · 注入 {liveMatchedTitles.join('、')}
+                </span>
+              )}
+            </div>
+            {traceExpanded ? (
+              <ChevronUp className="w-4 h-4 text-[#64748B]" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-[#64748B]" />
+            )}
+          </button>
+
+          {traceExpanded && (
+            <div className="p-3.5 max-h-40 overflow-y-auto space-y-1">
+              {eventsToShow.map((ev, idx) => {
+                const isFinished =
+                  ev.event_type.includes('finished') || ev.event_type.includes('completed');
+                return (
+                  <div
+                    key={`${ev.id}-${idx}`}
+                    className="flex items-center justify-between px-2.5 py-1 rounded-lg bg-[#F8FAFC] text-xs"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {isFinished ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      ) : (
+                        <Loader2 className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                      )}
+                      <span className="text-[#111827] truncate">{ev.node_title || ev.node_id}</span>
+                    </div>
+                    <span className="font-mono-num text-[11px] text-[#64748B] shrink-0">
+                      {ev.elapsed_ms > 0 ? `${(ev.elapsed_ms / 1000).toFixed(2)}s` : ''}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 研报卡片 */}
+      {activeRun && activeRun.report_markdown && (
+        <article className="rounded-2xl bg-white border border-[#E4E7EC] editorial-shadow overflow-hidden">
+          <div className="px-6 py-3 border-b border-[#E4E7EC] bg-[#F8FAFC] flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-5" role="tablist">
+              {(
+                [
+                  ['report', '正文'],
+                  ['plan', '规划'],
+                  ['context', '上下文'],
+                  ['raw', '原文'],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setViewMode(key)}
+                  className={`pb-0.5 border-b-2 text-xs font-semibold transition cursor-pointer ${
+                    viewMode === key
+                      ? 'border-[#2563EB] text-[#2563EB]'
+                      : 'border-transparent text-[#64748B] hover:text-[#111827]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
             <div className="flex items-center gap-2">
+              {activeRun.audit_rate !== null && (
+                <button
+                  type="button"
+                  onClick={onOpenAuditDrawer}
+                  title="查看引用核验明细"
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-mono-num text-[11px] font-medium transition cursor-pointer border ${
+                    activeRun.audit_rate >= 80
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                      : 'bg-amber-50 border-amber-200 text-amber-700 hover:bg-amber-100'
+                  }`}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  {activeRun.audit_rate}% ({activeRun.audit_verified_count}/{activeRun.audit_cited_count})
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => onPreviewCompile(activeRun.id)}
+                disabled={compilingPreview}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#2563EB] text-white text-xs font-semibold hover:bg-[#1D4ED8] disabled:opacity-50 transition cursor-pointer"
+              >
+                {compilingPreview ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <GitCompare className="w-3.5 h-3.5" />
+                )}
+                编译入库
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCopyActiveView}
+                title={copied ? '已复制' : '复制当前内容'}
+                className={`p-1.5 rounded-lg border transition cursor-pointer ${
+                  copied
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-600'
+                    : 'border-[#E4E7EC] bg-white text-[#64748B] hover:text-[#111827] hover:bg-[#F8FAFC]'
+                }`}
+              >
+                {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              </button>
+
               <a
                 href={`/api/research/runs/${encodeURIComponent(activeRun.id)}/export`}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-stone-300 bg-white text-xs text-stone-700 hover:bg-stone-100"
+                title="导出 Markdown"
+                className="p-1.5 rounded-lg border border-[#E4E7EC] bg-white text-[#64748B] hover:text-[#111827] hover:bg-[#F8FAFC] transition"
               >
                 <Download className="w-3.5 h-3.5" />
-                导出 .md
               </a>
             </div>
           </div>
 
-          <div className="p-6">
-            {viewMode === 'report' && <MarkdownRenderer content={activeRun.report_markdown} />}
-            {viewMode === 'plan' && (
-              <MarkdownRenderer content={activeRun.research_plan || '本次运行未记录研究规划。'} />
+          <div className="p-8">
+            {viewMode === 'report' && (
+              <div className="space-y-5">
+                <div className="flex items-center gap-2 text-[11px] font-mono-num text-[#64748B]">
+                  <span>{activeRun.mode === 'deep' ? '深度' : '快速'}</span>
+                  <span>·</span>
+                  <span>{(activeRun.latency_ms / 1000).toFixed(1)}s</span>
+                  <span>·</span>
+                  <span>{activeRun.total_tokens} tokens</span>
+                </div>
+                <MarkdownRenderer content={activeRun.report_markdown} />
+              </div>
             )}
+
+            {viewMode === 'plan' && (
+              <MarkdownRenderer content={activeRun.research_plan || '无规划记录。'} />
+            )}
+
+            {viewMode === 'context' &&
+              (activeRun.wiki_context_preview ? (
+                <pre className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E4E7EC] font-mono-num text-xs text-[#1E293B] overflow-x-auto whitespace-pre-wrap leading-relaxed">
+                  {activeRun.wiki_context_preview}
+                </pre>
+              ) : (
+                <div className="text-xs text-[#94A3B8] py-8 text-center">未注入外部上下文</div>
+              ))}
+
             {viewMode === 'raw' && (
-              <pre className="text-xs font-mono bg-stone-900 text-stone-100 p-4 rounded-lg overflow-x-auto whitespace-pre-wrap">
+              <pre className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E4E7EC] font-mono-num text-xs text-[#1E293B] overflow-x-auto whitespace-pre-wrap leading-relaxed">
                 {activeRun.report_markdown}
               </pre>
             )}
           </div>
-        </div>
+        </article>
       )}
     </div>
   );
