@@ -63,11 +63,11 @@ const KIND_LABELS: Record<string, { text: string; cls: string }> = {
   gap: { text: '知识盲区', cls: 'bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE]' },
 };
 
-const DRAWER_TITLES: Record<DrawerMode, string> = {
-  library: '知识库',
-  audit: '审计与编译',
-  lint: 'Lint 体检',
-  git: 'Git 日志',
+const DRAWER_META: Record<DrawerMode, { title: string; subtitle: string }> = {
+  library: { title: '知识库', subtitle: '浏览已有 Wiki 页面与待入库研究' },
+  audit: { title: '研报核验与入库', subtitle: '校验当前研报引用来源，预览改动并写入 Wiki' },
+  lint: { title: '全库健康巡检', subtitle: '扫描全库断链、观点冲突、过期结论与知识盲区' },
+  git: { title: '版本记录', subtitle: '本地 Markdown 知识库的 Git 提交历史' },
 };
 
 export function ContextDrawer({
@@ -109,16 +109,23 @@ export function ContextDrawer({
     <aside className="w-[364px] max-w-[92vw] shrink-0 border-l border-[#E4E7EC] bg-white flex flex-col h-full overflow-hidden editorial-drawer-shadow animate-drawer-in z-20">
       {/* 抽屉页头 */}
       <div className="px-5 pt-4 pb-3 border-b border-[#E4E7EC] bg-[#F8FAFC]">
-        <div className="flex items-center justify-between gap-2 mb-3">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="w-2 h-2 rounded-full bg-[#2563EB] shrink-0" />
-            <h2 className="text-sm font-semibold text-[#111827] truncate">{DRAWER_TITLES[mode]}</h2>
+        <div className="flex items-start justify-between gap-2 mb-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-[#2563EB] shrink-0" />
+              <h2 className="text-sm font-semibold text-[#111827] truncate">
+                {DRAWER_META[mode].title}
+              </h2>
+            </div>
+            <p className="text-[11px] text-[#64748B] mt-0.5 pl-4 leading-snug">
+              {DRAWER_META[mode].subtitle}
+            </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             title="收起"
-            className="p-1 rounded-lg text-[#64748B] hover:text-[#111827] hover:bg-[#E8EDF5] transition cursor-pointer"
+            className="p-1 rounded-lg text-[#64748B] hover:text-[#111827] hover:bg-[#E8EDF5] transition cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -129,9 +136,9 @@ export function ContextDrawer({
           {(
             [
               ['library', '知识库'],
-              ['audit', '审计·Diff'],
-              ['lint', 'Lint'],
-              ['git', 'Git'],
+              ['audit', '核验入库'],
+              ['lint', '知识体检'],
+              ['git', '版本'],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -342,7 +349,7 @@ export function ContextDrawer({
           </>
         )}
 
-        {/* 审计与 Diff */}
+        {/* 研报核验与入库 */}
         {mode === 'audit' && (
           <>
             {compilePreview && (
@@ -350,7 +357,7 @@ export function ContextDrawer({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-[#111827] flex items-center gap-1.5">
                     <GitCompare className="w-4 h-4 text-[#2563EB]" />
-                    Wiki 编译 Diff 预演
+                    入库改动预览
                   </span>
                   <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE]">
                     {compilePreview.engine_mode === 'llm' ? 'LLM 语义编译' : '规则兜底'}
@@ -425,22 +432,27 @@ export function ContextDrawer({
 
             {activeRun ? (
               <div className="rounded-xl bg-[#F8FAFC] border border-[#E4E7EC] p-4 space-y-3.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[#111827] flex items-center gap-1.5">
-                    <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                    引用核验
-                  </span>
-                  {activeRun.audit_rate !== null && (
-                    <span
-                      className={`font-mono-num text-xs font-semibold px-2.5 py-0.5 rounded-full ${
-                        activeRun.audit_rate >= 80
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                          : 'bg-amber-50 text-amber-700 border border-amber-200'
-                      }`}
-                    >
-                      {activeRun.audit_rate}%
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-[#111827] flex items-center gap-1.5">
+                      <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                      当前研报信源核验
                     </span>
-                  )}
+                    {activeRun.audit_rate !== null && (
+                      <span
+                        className={`font-mono-num text-xs font-semibold px-2.5 py-0.5 rounded-full ${
+                          activeRun.audit_rate >= 80
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : 'bg-amber-50 text-amber-700 border border-amber-200'
+                        }`}
+                      >
+                        {activeRun.audit_rate}%
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-[#64748B] line-clamp-1" title={activeRun.topic}>
+                    {activeRun.topic}
+                  </p>
                 </div>
 
                 {activeRun.audit_rate !== null && (
@@ -503,19 +515,30 @@ export function ContextDrawer({
                     ) : (
                       <GitCompare className="w-3.5 h-3.5" />
                     )}
-                    编译入库
+                    预览入库改动
                   </button>
                 )}
               </div>
             ) : (
               !compilePreview && (
-                <div className="text-xs text-[#94A3B8] text-center py-8">暂无可审计的研究记录</div>
+                <div className="rounded-xl border border-dashed border-[#E4E7EC] bg-[#F8FAFC] p-5 text-center space-y-2.5">
+                  <p className="text-xs text-[#64748B] leading-relaxed">
+                    请先完成一次研究，或在「知识库」选中一条历史研究以查看引用核验与入库改动。
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onModeChange('library')}
+                    className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-white border border-[#E4E7EC] text-xs font-medium text-[#2563EB] hover:bg-[#EFF6FF] transition cursor-pointer"
+                  >
+                    前往知识库选择
+                  </button>
+                </div>
               )
             )}
           </>
         )}
 
-        {/* Lint 巡检 */}
+        {/* 全库健康巡检 */}
         {mode === 'lint' && (
           <div className="space-y-4">
             <button
@@ -529,7 +552,7 @@ export function ContextDrawer({
               ) : (
                 <Stethoscope className="w-3.5 h-3.5" />
               )}
-              {runningLint ? '巡检中...' : '开始体检'}
+              {runningLint ? '正在巡检全库...' : '扫描全库断链与盲区'}
             </button>
 
             {lintReport ? (
@@ -616,7 +639,9 @@ export function ContextDrawer({
                 </div>
               </div>
             ) : (
-              <div className="text-xs text-[#94A3B8] text-center py-8">尚未执行体检</div>
+              <div className="rounded-xl border border-dashed border-[#E4E7EC] bg-[#F8FAFC] p-5 text-center text-xs text-[#64748B] leading-relaxed">
+                点击上方按钮，自动扫描整个知识库的断链、观点冲突、过期内容与知识盲区。
+              </div>
             )}
           </div>
         )}
